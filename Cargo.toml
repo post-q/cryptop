@@ -24,3 +24,6 @@ crossterm = "0.29"
 clap = { version = "4", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# Plausible fake domain names for `b` masking; rand must match fake's.
+fake = { version = "5.1", default-features = false, features = ["rand_core"] }
+rand = "0.10"

@@ -483,8 +483,16 @@ fn masking_toggles_and_keeps_everything_else() {
     let v = view(&mut a);
     assert!(v.header_text.contains("mask on"));
     let masked = texts(&v);
-    assert_eq!(masked[0][0], "*".repeat("gitlab.com".len()));
-    assert_eq!(masked[1][0], "*".repeat("example.org".len()));
+    // Each domain is replaced by a stable fake domain: not the real
+    // name, no asterisks, and the same fake on every view.
+    assert_ne!(masked[0][0], "gitlab.com");
+    assert_ne!(masked[1][0], "example.org");
+    assert!(!masked[0][0].contains('*'));
+    assert!(!masked[1][0].contains('*'));
+    let again = view(&mut a);
+    let again_masked = texts(&again);
+    assert_eq!(masked[0][0], again_masked[0][0]);
+    assert_eq!(masked[1][0], again_masked[1][0]);
     assert_eq!(masked[0][1], "1.3");
     assert_eq!(masked[0][3], "A");
     // Order and other columns unchanged.

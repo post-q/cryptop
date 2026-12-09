@@ -337,7 +337,7 @@ impl App {
             .map(|(i, (key, state))| {
                 let selected = Some(i) == selected;
                 let domain = if masked {
-                    "*".repeat(key.domain.chars().count())
+                    view::masked_domain(&key.domain)
                 } else {
                     key.domain.clone()
                 };
@@ -398,7 +398,7 @@ impl App {
             selected.map(|sel| {
                 let (key, state) = &self.shown[sel];
                 let domain = if masked {
-                    "*".repeat(key.domain.chars().count())
+                    view::masked_domain(&key.domain)
                 } else {
                     key.domain.clone()
                 };

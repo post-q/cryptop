@@ -1,6 +1,11 @@
 //! Pure layout, theme, and the view model the screen is drawn from.
 
 use chrono::TimeZone;
+use fake::Fake;
+use fake::faker::internet::en::DomainSuffix;
+use fake::faker::lorem::en::Word;
+use rand::RngExt;
+use rand::{SeedableRng, rngs::StdRng};
 
 /// Tokyo Night-inspired RGB palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,6 +229,27 @@ fn with_hash(cipher: &str, hash: &str) -> String {
     } else {
         format!("{cipher} / {hash}")
     }
+}
+
+/// Replace a domain with a plausible fake one for `b` masking. The
+/// mapping is deterministic per domain: an FNV-1a hash of the name
+/// seeds the faker, so a domain keeps the same fake name across
+/// refreshes, sort orders and sessions. Nothing of the real name
+/// (length, structure, TLD) survives. Fake names have 1-3 lorem
+/// labels plus a random suffix.
+pub fn masked_domain(domain: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in domain.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let mut rng = StdRng::seed_from_u64(hash);
+    let labels = rng.random_range(1..=3usize);
+    let mut parts: Vec<String> = (0..labels)
+        .map(|_| Word().fake_with_rng(&mut rng))
+        .collect();
+    parts.push(DomainSuffix().fake_with_rng(&mut rng));
+    parts.join(".")
 }
 
 /// Cut DOMAIN and CIPHER to their column with a `...` suffix.
