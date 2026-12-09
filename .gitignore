@@ -1,3 +1,10 @@
+# Planning specs are local working documents. Never commit them.
+specs/
+[Ss][Pp][Ee][Cc]*.md
+
+# Rust build output
+/target
+
 
 # Added by cargo
 #
