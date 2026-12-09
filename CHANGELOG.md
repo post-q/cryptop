@@ -6,6 +6,7 @@
 
 ### Miscellaneous Tasks
 - Crates.io description follows the README
+- Release cryptotop version 0.2.1
 
 ## 0.2.0 - 2026-12-09
 
