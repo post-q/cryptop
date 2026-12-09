@@ -1,0 +1,26 @@
+[package]
+name = "cryptop-tui"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "EUPL-1.2"
+description = "Terminal table of TLS key exchanges from Zeek's JSON ssl.log"
+repository = "https://github.com/post-q/cryptop"
+
+# The lib keeps the crate name `cryptop` so sources and tests import
+# `cryptop::...` unchanged; the published package is `cryptop-tui`
+# because `cryptop` is taken on crates.io.
+[lib]
+name = "cryptop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cryptop"
+path = "src/main.rs"
+
+[dependencies]
+ratatui = "0.30"
+crossterm = "0.29"
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }

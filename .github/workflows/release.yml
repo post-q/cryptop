@@ -1,0 +1,145 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify tag matches Cargo.toml's version
+        id: meta
+        run: |
+          version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "cryptop-tui") | .version')"
+          if [ "${GITHUB_REF_NAME#v}" != "${version}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match Cargo.toml version v${version}"
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo build --release --target ${{ matrix.target }}
+      - name: Package
+        run: |
+          version="${{ needs.verify.outputs.version }}"
+          dir="cryptop-v${version}-${{ matrix.target }}"
+          mkdir "${dir}"
+          cp "target/${{ matrix.target }}/release/cryptop" "${dir}/"
+          cp README.md LICENSE "${dir}/"
+          tar -czf "${dir}.tar.gz" "${dir}"
+          if command -v sha256sum >/dev/null; then
+            sha256sum "${dir}.tar.gz" > "${dir}.tar.gz.sha256"
+          else
+            shasum -a 256 "${dir}.tar.gz" > "${dir}.tar.gz.sha256"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cryptop-${{ matrix.target }}
+          path: |
+            cryptop-*.tar.gz
+            cryptop-*.tar.gz.sha256
+          if-no-files-found: error
+
+  # GitHub release: changelog, notes, binary artifacts.
+  release:
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - name: Generate changelog
+        uses: orhun/git-cliff-action@v4
+        with:
+          config: cliff.toml
+          args: --verbose
+        env:
+          OUTPUT: CHANGELOG.md
+          GITHUB_REPO: ${{ github.repository }}
+      - name: Commit changelog
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add CHANGELOG.md
+          if git diff --cached --quiet; then
+            echo "CHANGELOG.md unchanged"
+          else
+            git commit -m "chore(release): update CHANGELOG.md for ${GITHUB_REF_NAME}"
+            git push origin HEAD:master
+          fi
+      - name: Generate release notes
+        uses: orhun/git-cliff-action@v4
+        with:
+          config: cliff.toml
+          args: --latest --strip header
+        env:
+          OUTPUT: RELEASE_NOTES.md
+          GITHUB_REPO: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: cryptop-*
+          merge-multiple: true
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "${GITHUB_REF_NAME}" \
+            --notes-file RELEASE_NOTES.md \
+            dist/cryptop-*.tar.gz dist/cryptop-*.tar.gz.sha256
+
+  # crates.io. Requires the CARGO_REGISTRY_TOKEN repo secret (the
+  # token must own cryptop-tui on the registry).
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    env:
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Publish cryptop-tui to crates.io
+        run: |
+          for attempt in 1 2 3; do
+            if cargo publish; then
+              echo "cryptop-tui published to crates.io"
+              exit 0
+            fi
+            echo "::warning::publish attempt ${attempt} failed; retrying after 30s (registry lag)"
+            sleep 30
+          done
+          exit 1

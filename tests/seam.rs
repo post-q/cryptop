@@ -1,0 +1,886 @@
+//! Tests through the app's state seam: a temporary log file, poll and
+//! key calls, and the view model.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use chrono::TimeZone;
+
+use cryptop::app::{App, Key};
+use cryptop::view::{AMBER, MINT, MUTED, RED, TEXT, ViewModel};
+
+struct TempLog {
+    dir: PathBuf,
+    path: PathBuf,
+}
+
+impl TempLog {
+    fn new(tag: &str) -> TempLog {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "cryptop-test-{}-{}-{nanos}",
+            std::process::id(),
+            tag
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ssl.log");
+        File::create(&path).unwrap();
+        TempLog { dir, path }
+    }
+
+    /// Replace the file's contents (a truncation in the reader's eyes).
+    fn reset(&self, content: &str) {
+        fs::write(&self.path, content).unwrap();
+    }
+
+    fn append(&self, content: &str) {
+        OpenOptions::new()
+            .append(true)
+            .open(&self.path)
+            .unwrap()
+            .write_all(content.as_bytes())
+            .unwrap();
+    }
+
+    fn rename_away(&self) -> PathBuf {
+        let to = self.dir.join("ssl.log.1");
+        fs::rename(&self.path, &to).unwrap();
+        to
+    }
+}
+
+impl Drop for TempLog {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// One flat JSON record with the fields cryptop reads.
+fn rec(
+    ts: f64,
+    domain: &str,
+    version: &str,
+    cipher: &str,
+    curve: Option<&str>,
+    resumed: bool,
+) -> String {
+    let curve_json = match curve {
+        Some(c) => format!(r#""curve":"{c}","#),
+        None => String::new(),
+    };
+    format!(r#"{{"ts":{ts},"uid":"u","id.orig_h":"10.0.0.1","id.orig_p":443,"id.resp_h":"1.2.3.4","id.resp_p":443,"server_name":"{domain}","version":"{version}","cipher":"{cipher}",{curve_json}"resumed":{resumed},"established":true}} "#).trim_end().to_string() + "\n"
+}
+
+fn started(log: &TempLog) -> App {
+    let mut app = App::new(log.path.clone(), 5);
+    app.poll();
+    app
+}
+
+fn view(app: &mut App) -> ViewModel {
+    app.view_model(120, 24)
+}
+
+fn texts(vm: &ViewModel) -> Vec<Vec<String>> {
+    vm.rows
+        .iter()
+        .map(|r| r.cells.iter().map(|c| c.text.clone()).collect())
+        .collect()
+}
+
+fn row_of(vm: &ViewModel, domain: &str) -> Vec<String> {
+    texts(vm)
+        .into_iter()
+        .find(|cells| cells[0] == domain)
+        .unwrap_or_else(|| panic!("no row for {domain}"))
+}
+
+fn fmt_local(ts: f64) -> String {
+    chrono::Local
+        .timestamp_opt(ts.floor() as i64, 0)
+        .unwrap()
+        .format("%H:%M:%S")
+        .to_string()
+}
+
+// --- Parsing ---
+
+#[test]
+fn flat_record_columns() {
+    let t = TempLog::new("flat");
+    t.reset(&rec(
+        1_730_000_000.5,
+        "Example.COM",
+        "TLSv13",
+        "TLS_AES_128_GCM_SHA256",
+        Some("x25519mlkem768"),
+        false,
+    ));
+    let mut a = started(&t);
+    let v = view(&mut a);
+
+    assert_eq!(v.total, 1);
+    let cells = &texts(&v)[0];
+    assert_eq!(cells[0], "example.com");
+    assert_eq!(cells[1], "1.3");
+    assert_eq!(cells[2], "X25519MLKEM768");
+    assert_eq!(cells[3], "AES-128-GCM / SHA256");
+    assert_eq!(cells[4], "1");
+    assert_eq!(cells[5], fmt_local(1_730_000_000.5));
+    assert_eq!(v.rows[0].cells[2].fg, MINT);
+}
+
+#[test]
+fn missing_or_empty_server_name_left_out_but_counted() {
+    let t = TempLog::new("name");
+    t.reset(&format!(
+        "{}{}{}",
+        rec(1.0, "a.com", "TLSv13", "TLS_A", None, false),
+        r#"{"ts":2.0,"uid":"u","version":"TLSv13","cipher":"TLS_B"}"#.to_string() + "\n",
+        rec(3.0, "", "TLSv13", "TLS_C", None, false),
+    ));
+    let mut a = started(&t);
+    let v = view(&mut a);
+
+    assert_eq!(v.total, 1);
+    assert_eq!(texts(&v)[0][0], "a.com");
+    assert!(v.header_text.contains("records 3"));
+    assert!(v.header_text.contains("domains 1"));
+}
+
+#[test]
+fn tls_version_and_cipher_rules() {
+    let t = TempLog::new("venciph");
+    // Only ts and server_name: version and cipher fall back to "?".
+    t.reset(&format!(
+        "{}{}{}",
+        r#"{"ts":1.0,"server_name":"a.com"}"#.to_string() + "\n",
+        rec(
+            2.0,
+            "b.com",
+            "TLSv12",
+            "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+            None,
+            false
+        ),
+        // the same suite without the TLS_ prefix normalizes identically
+        rec(
+            3.0,
+            "c.com",
+            "TLSv13",
+            "ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+            None,
+            false
+        ),
+    ));
+    let mut a = started(&t);
+    // Wide enough that no cipher is cut.
+    let v = a.view_model(200, 24);
+
+    let a_row = row_of(&v, "a.com");
+    assert_eq!(a_row[1], "?");
+    assert_eq!(a_row[2], "UNKNOWN");
+    assert_eq!(a_row[3], "?");
+    assert_eq!(row_of(&v, "b.com")[1], "1.2");
+    assert_eq!(row_of(&v, "b.com")[3], "AES-256-GCM / SHA384 (RSA)");
+    assert_eq!(row_of(&v, "c.com")[3], "AES-256-GCM / SHA384 (RSA)");
+}
+
+#[test]
+fn malformed_lines_skipped() {
+    let t = TempLog::new("malformed");
+    t.reset(&format!(
+        "this is not json\n{}[]\n{}",
+        r#"{"ts":"nope","server_name":"a.com"}"#.to_string() + "\n",
+        rec(1.0, "b.com", "TLSv13", "TLS_A", None, false),
+    ));
+    let mut a = started(&t);
+    let v = view(&mut a);
+
+    assert_eq!(v.total, 1);
+    assert_eq!(texts(&v)[0][0], "b.com");
+    assert!(v.header_text.contains("records 1"));
+}
+
+// --- Resumption ---
+
+#[test]
+fn resumption_rules() {
+    let t = TempLog::new("resume");
+    t.reset(&format!(
+        "{}{}{}",
+        rec(1.0, "r12.com", "TLSv12", "TLS_A", None, true),
+        rec(2.0, "n12.com", "TLSv12", "TLS_B", None, false),
+        rec(3.0, "r13.com", "TLSv13", "TLS_C", Some("x25519"), true),
+    ));
+    let mut a = started(&t);
+    let v = view(&mut a);
+
+    let r12 = v
+        .rows
+        .iter()
+        .find(|r| r.cells[0].text == "r12.com")
+        .unwrap();
+    assert_eq!(r12.cells[2].text, "RESUMED");
+    assert_eq!(r12.cells[2].fg, MUTED);
+    assert!(r12.cells[2].italic, "RESUMED is italic");
+
+    let n12 = v
+        .rows
+        .iter()
+        .find(|r| r.cells[0].text == "n12.com")
+        .unwrap();
+    assert_eq!(n12.cells[2].text, "UNKNOWN");
+    assert_eq!(n12.cells[2].fg, MUTED);
+    assert!(!n12.cells[2].italic, "UNKNOWN is plain");
+
+    let r13 = row_of(&v, "r13.com");
+    assert_eq!(r13[2], "X25519");
+    assert_eq!(
+        v.rows
+            .iter()
+            .find(|r| r.cells[0].text == "r13.com")
+            .unwrap()
+            .cells[2]
+            .fg,
+        AMBER
+    );
+}
+
+#[test]
+fn tls_version_colours() {
+    let t = TempLog::new("tlscol");
+    t.reset(&format!(
+        "{}{}{}{}{}",
+        rec(1.0, "a.com", "TLSv13", "TLS_A", Some("X25519"), false),
+        rec(2.0, "b.com", "TLSv12", "TLS_A", None, false),
+        rec(3.0, "c.com", "TLSv11", "TLS_A", None, false),
+        rec(4.0, "d.com", "TLSv10", "TLS_A", None, false),
+        rec(5.0, "e.com", "SSLv3", "TLS_A", Some("SECP256R1"), false),
+    ));
+    let mut a = started(&t);
+    let v = view(&mut a);
+
+    let tls_of = |domain: &str| {
+        v.rows
+            .iter()
+            .find(|r| r.cells[0].text == domain)
+            .unwrap()
+            .cells[1]
+            .clone()
+    };
+    let a = tls_of("a.com");
+    assert_eq!(a.fg, TEXT, "TLS 1.3 is neutral");
+    assert!(!a.bold);
+    let b = tls_of("b.com");
+    assert_eq!(b.fg, AMBER, "TLS 1.2 is amber");
+    let c = tls_of("c.com");
+    assert_eq!(c.fg, RED, "TLS 1.1 is red");
+    assert!(!c.bold);
+    let d = tls_of("d.com");
+    assert_eq!(d.fg, RED, "TLS 1.0 is red");
+    let e = tls_of("e.com");
+    assert_eq!(e.fg, RED, "SSL is red");
+    assert!(e.bold, "SSL is bold red");
+
+    // The KX column keeps its own classification: the obsolete SSL row
+    // still shows a classical KX in amber, so the TLS red does not
+    // bleed into the KX column.
+    let e_row = v.rows.iter().find(|r| r.cells[0].text == "e.com").unwrap();
+    assert_eq!(e_row.cells[2].fg, AMBER);
+}
+
+#[test]
+fn cipher_auth_vs_key_transport() {
+    let t = TempLog::new("cipherauth");
+    t.reset(&format!(
+        "{}{}{}{}",
+        rec(
+            1.0,
+            "ec.com",
+            "TLSv12",
+            "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+            Some("SECP256R1"),
+            false
+        ),
+        rec(
+            2.0,
+            "kt.com",
+            "TLSv12",
+            "TLS_RSA_WITH_AES_128_GCM_SHA256",
+            None,
+            false
+        ),
+        rec(
+            3.0,
+            "dhe.com",
+            "TLSv12",
+            "TLS_DHE_RSA_WITH_AES_128_GCM_SHA256",
+            Some("SECP256R1"),
+            false
+        ),
+        rec(
+            4.0,
+            "cc.com",
+            "TLSv13",
+            "TLS_CHACHA20_POLY1305_SHA256",
+            Some("X25519"),
+            false
+        ),
+    ));
+    let mut a = started(&t);
+    let v = a.view_model(200, 24);
+
+    // ECDHE/DHE are redundant with the KX column; RSA/ECDSA remain as
+    // the authentication algorithm.
+    assert_eq!(row_of(&v, "ec.com")[3], "AES-128-GCM / SHA256 (ECDSA)");
+    assert_eq!(row_of(&v, "dhe.com")[3], "AES-128-GCM / SHA256 (RSA)");
+
+    // A bare RSA_WITH suite is static RSA key transport, not RSA
+    // authentication.
+    assert_eq!(row_of(&v, "kt.com")[3], "AES-128-GCM / SHA256 (RSA-KX)");
+
+    // TLS 1.3 keeps the compact notation.
+    assert_eq!(row_of(&v, "cc.com")[3], "ChaCha20-Poly1305 / SHA256");
+}
+
+// --- Hybrid check ---
+
+#[test]
+fn hybrid_vs_classical_colour() {
+    let t = TempLog::new("hybrid");
+    t.reset(&format!(
+        "{}{}{}",
+        rec(
+            1.0,
+            "a.com",
+            "TLSv13",
+            "TLS_A",
+            Some("X25519MLKEM768"),
+            false
+        ),
+        rec(
+            2.0,
+            "b.com",
+            "TLSv13",
+            "TLS_A",
+            Some("X25519KYBER768"),
+            false
+        ),
+        rec(3.0, "c.com", "TLSv13", "TLS_A", Some("X25519"), false),
+    ));
+    let mut a = started(&t);
+    let v = view(&mut a);
+
+    let fg_of = |domain: &str| {
+        v.rows
+            .iter()
+            .find(|r| r.cells[0].text == domain)
+            .unwrap()
+            .cells[2]
+            .fg
+    };
+    assert_eq!(fg_of("a.com"), MINT);
+    assert_eq!(fg_of("b.com"), MINT);
+    assert_eq!(fg_of("c.com"), AMBER);
+}
+
+// --- Aggregation ---
+
+#[test]
+fn aggregation_and_last_seen() {
+    let t = TempLog::new("agg");
+    t.reset(&format!(
+        "{}{}{}",
+        rec(100.0, "a.com", "TLSv13", "TLS_C", Some("X25519"), false),
+        rec(200.0, "a.com", "TLSv13", "TLS_C", Some("X25519"), false),
+        rec(150.0, "a.com", "TLSv13", "TLS_D", Some("X25519"), false),
+    ));
+    let mut a = started(&t);
+    let v = view(&mut a);
+
+    assert_eq!(v.total, 2);
+    // Newest first: the ts=200 row, then the ts=150 row.
+    assert_eq!(texts(&v)[0][3], "C");
+    assert_eq!(texts(&v)[0][4], "2");
+    assert_eq!(texts(&v)[0][5], fmt_local(200.0));
+    assert_eq!(texts(&v)[1][3], "D");
+    assert_eq!(texts(&v)[1][4], "1");
+    assert_eq!(texts(&v)[1][5], fmt_local(150.0));
+}
+
+#[test]
+fn ipv4_and_ipv6_count_together() {
+    let t = TempLog::new("ip");
+    // Two records for the same domain that differ only in the IP fields
+    // cryptop does not read.
+    t.reset(concat!(
+        r#"{"ts":10.0,"id.orig_h":"10.0.0.1","server_name":"a.com","version":"TLSv13","cipher":"TLS_A","resumed":false}"#,
+        "\n",
+        r#"{"ts":11.0,"id.orig_h":"fd00::1","server_name":"a.com","version":"TLSv13","cipher":"TLS_A","resumed":false}"#,
+        "\n",
+    ));
+    let mut a = started(&t);
+    let v = view(&mut a);
+
+    assert_eq!(v.total, 1);
+    assert_eq!(texts(&v)[0][0], "a.com");
+    assert_eq!(texts(&v)[0][4], "2");
+}
+
+// --- Sorting ---
+
+#[test]
+fn sort_newest_first_then_conns_then_key() {
+    let t = TempLog::new("sort");
+    t.reset(&format!(
+        "{}{}{}{}",
+        rec(100.0, "b.com", "TLSv13", "TLS_A", None, false),
+        rec(100.0, "b.com", "TLSv13", "TLS_A", None, false),
+        rec(100.0, "a.com", "TLSv13", "TLS_A", None, false),
+        rec(90.0, "c.com", "TLSv13", "TLS_A", None, false),
+    ));
+    let mut a = started(&t);
+    let v = view(&mut a);
+
+    let domains: Vec<String> = texts(&v).iter().map(|c| c[0].clone()).collect();
+    assert_eq!(domains, vec!["b.com", "a.com", "c.com"]);
+}
+
+#[test]
+fn equal_rows_keep_stable_order() {
+    let t = TempLog::new("stable");
+    t.reset(&format!(
+        "{}{}",
+        rec(100.0, "z.com", "TLSv13", "TLS_A", None, false),
+        rec(100.0, "m.com", "TLSv13", "TLS_A", None, false),
+    ));
+    let mut a = started(&t);
+    let v = view(&mut a);
+
+    let domains: Vec<String> = texts(&v).iter().map(|c| c[0].clone()).collect();
+    assert_eq!(domains, vec!["m.com", "z.com"]);
+}
+
+// --- Masking ---
+
+#[test]
+fn masking_toggles_and_keeps_everything_else() {
+    let t = TempLog::new("mask");
+    t.reset(&format!(
+        "{}{}",
+        rec(200.0, "gitlab.com", "TLSv13", "TLS_A", None, false),
+        rec(100.0, "example.org", "TLSv13", "TLS_B", None, false),
+    ));
+    let mut a = started(&t);
+
+    a.on_key(Key::Mask, 10);
+    let v = view(&mut a);
+    assert!(v.header_text.contains("mask on"));
+    let masked = texts(&v);
+    assert_eq!(masked[0][0], "*".repeat("gitlab.com".len()));
+    assert_eq!(masked[1][0], "*".repeat("example.org".len()));
+    assert_eq!(masked[0][1], "1.3");
+    assert_eq!(masked[0][3], "A");
+    // Order and other columns unchanged.
+    assert_eq!(masked[0][5], fmt_local(200.0));
+    assert_eq!(masked[1][5], fmt_local(100.0));
+
+    a.on_key(Key::Mask, 10);
+    let v = view(&mut a);
+    assert!(v.header_text.contains("mask off"));
+    assert_eq!(texts(&v)[0][0], "gitlab.com");
+    assert_eq!(texts(&v)[1][0], "example.org");
+}
+
+// --- Log reader ---
+
+#[test]
+fn half_written_line_counted_once_when_complete() {
+    let t = TempLog::new("half");
+    t.append(r#"{"ts":5.0,"server_name":"a.com","version":"TLSv13","cipher":"TLS_A"}"#);
+    let mut a = App::new(t.path.clone(), 5);
+    a.poll();
+    assert_eq!(view(&mut a).total, 0);
+
+    t.append("\n");
+    a.poll();
+    let v = view(&mut a);
+    assert_eq!(v.total, 1);
+    assert!(v.header_text.contains("records 1"));
+}
+
+#[test]
+fn repeated_poll_does_not_double_count() {
+    let t = TempLog::new("again");
+    t.reset(&rec(1.0, "a.com", "TLSv13", "TLS_A", None, false));
+    let mut a = started(&t);
+    a.poll();
+    a.poll();
+    let v = view(&mut a);
+    assert_eq!(v.total, 1);
+    assert!(v.header_text.contains("records 1"));
+}
+
+#[test]
+fn rotation_reads_new_file_and_keeps_old_rows() {
+    let t = TempLog::new("rotate");
+    t.reset(&rec(1.0, "old.com", "TLSv13", "TLS_A", None, false));
+    let mut a = started(&t);
+    assert_eq!(view(&mut a).total, 1);
+
+    t.rename_away();
+    t.reset(&rec(2.0, "new.com", "TLSv13", "TLS_A", None, false));
+    a.poll();
+
+    let v = view(&mut a);
+    assert_eq!(v.total, 2);
+    assert!(texts(&v).iter().any(|c| c[0] == "old.com"));
+    assert!(texts(&v).iter().any(|c| c[0] == "new.com"));
+    assert!(v.header_text.contains("log rotated"));
+
+    a.poll();
+    assert!(!view(&mut a).header_text.contains("log rotated"));
+}
+
+#[test]
+fn truncation_rereads_from_start_and_keeps_rows() {
+    let t = TempLog::new("trunc");
+    t.reset(&format!(
+        "{}{}{}",
+        rec(1.0, "a.com", "TLSv13", "TLS_A", None, false),
+        rec(2.0, "b.com", "TLSv13", "TLS_A", None, false),
+        rec(3.0, "c.com", "TLSv13", "TLS_A", None, false),
+    ));
+    let mut a = started(&t);
+    assert_eq!(view(&mut a).total, 3);
+
+    t.reset(&rec(4.0, "d.com", "TLSv13", "TLS_A", None, false));
+    a.poll();
+
+    let v = view(&mut a);
+    assert!(v.header_text.contains("log truncated"));
+    assert_eq!(v.total, 4);
+    assert!(v.header_text.contains("records 4"));
+
+    a.poll();
+    assert!(!view(&mut a).header_text.contains("log truncated"));
+}
+
+#[test]
+fn missing_file_keeps_table_and_shows_waiting() {
+    let t = TempLog::new("missing");
+    t.reset(&rec(1.0, "a.com", "TLSv13", "TLS_A", None, false));
+    let mut a = started(&t);
+    assert_eq!(view(&mut a).total, 1);
+
+    t.rename_away();
+    a.poll();
+
+    let v = view(&mut a);
+    assert!(v.header_text.contains("waiting for"));
+    assert_eq!(v.total, 1);
+}
+
+// --- Layout ---
+
+#[test]
+fn column_widths_at_three_terminal_sizes() {
+    let t = TempLog::new("layout");
+    t.reset(&rec(1.0, "a.com", "TLSv13", "TLS_A", Some("X25519"), false));
+    let mut a = started(&t);
+
+    for (term, expected_domain, expected_cipher) in [(80, 16, 11), (120, 40, 27), (200, 88, 59)] {
+        let v = a.view_model(term, 24);
+        let w = &v.widths;
+        assert_eq!(
+            (w.tls, w.conns, w.last_seen, w.kx),
+            (4, 6, 11, 16),
+            "term {term}"
+        );
+        assert_eq!(w.domain, expected_domain, "term {term}");
+        assert_eq!(w.cipher, expected_cipher, "term {term}");
+        assert!(w.too_narrow.is_none());
+    }
+}
+
+#[test]
+fn kx_column_grows_for_longer_labels() {
+    let t = TempLog::new("kxwidth");
+    t.reset(&rec(
+        1.0,
+        "a.com",
+        "TLSv13",
+        "TLS_A",
+        Some("SECP384R1MLKEM1024"),
+        false,
+    ));
+    let mut a = started(&t);
+    let v = a.view_model(120, 24);
+    assert_eq!(v.widths.kx, "SECP384R1MLKEM1024".len());
+}
+
+#[test]
+fn narrow_terminal_shows_message_and_keeps_bars() {
+    let t = TempLog::new("narrow");
+    t.reset(&rec(1.0, "a.com", "TLSv13", "TLS_A", Some("X25519"), false));
+    let mut a = started(&t);
+    let v = a.view_model(30, 24);
+    assert_eq!(v.too_narrow, Some(65));
+    assert!(!v.header_text.is_empty());
+    assert!(!v.footer.is_empty());
+}
+
+#[test]
+fn long_domain_and_cipher_are_cut() {
+    let t = TempLog::new("cut");
+    let long_domain = "averyveryverylongsubdomain.example.com"; // 39 chars
+    let long_cipher = "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384_LONGTAIL";
+    t.reset(&rec(1.0, long_domain, "TLSv13", long_cipher, None, false));
+    let mut a = started(&t);
+    let v = a.view_model(80, 24);
+    let cells = texts(&v).remove(0);
+    assert_eq!(cells[0].len(), v.widths.domain);
+    assert!(cells[0].ends_with("..."));
+    assert_eq!(cells[3].chars().count(), v.widths.cipher);
+    assert!(cells[3].ends_with("..."));
+}
+
+// --- Status bar ---
+
+#[test]
+fn status_bar_text() {
+    let t = TempLog::new("status");
+    t.reset(&rec(1.0, "a.com", "TLSv13", "TLS_A", None, false));
+    let mut a = started(&t);
+    let v = view(&mut a);
+    assert_eq!(
+        v.header_text,
+        "cryptop │ ssl.log · records 1 · domains 1 · every 5s · mask off"
+    );
+}
+
+#[test]
+fn distribution_counts_aggregated_groups() {
+    let t = TempLog::new("distribution");
+    // Two records in one hybrid group, one classical, one RESUMED.
+    t.reset(&format!(
+        "{}{}{}{}",
+        rec(
+            4.0,
+            "a.com",
+            "TLSv13",
+            "TLS_A",
+            Some("X25519MLKEM768"),
+            false
+        ),
+        rec(
+            3.0,
+            "a.com",
+            "TLSv13",
+            "TLS_A",
+            Some("X25519MLKEM768"),
+            false
+        ),
+        rec(2.0, "b.com", "TLSv13", "TLS_A", Some("X25519"), false),
+        rec(1.0, "c.com", "TLSv12", "TLS_B", None, true),
+    ));
+    let mut a = started(&t);
+    let v = view(&mut a);
+    assert_eq!(v.distribution.hybrid, 1);
+    assert_eq!(v.distribution.classical, 1);
+    assert_eq!(v.distribution.other, 1);
+    assert_eq!(v.distribution.total(), 3);
+}
+
+#[test]
+fn detail_view_toggles_with_full_values() {
+    let t = TempLog::new("detail");
+    let long_cipher = "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384_LONGTAIL";
+    t.reset(&rec(
+        1.0,
+        "averyveryverylongsubdomain.example.com",
+        "TLSv13",
+        long_cipher,
+        Some("X25519"),
+        false,
+    ));
+    let mut a = started(&t);
+
+    let v = view(&mut a);
+    assert!(v.detail.is_none());
+
+    assert!(a.on_key(Key::Enter, 10));
+    let v = view(&mut a);
+    let text: String = v
+        .detail
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|c| c.text.clone())
+        .collect();
+    // Full, untruncated values even where the columns are cut.
+    assert!(text.contains("averyveryverylongsubdomain.example.com"));
+    // The detail view shows the complete suite as it appeared in the log.
+    assert!(text.contains(long_cipher));
+    assert!(text.contains("X25519"));
+
+    // Enter closes it again.
+    assert!(a.on_key(Key::Enter, 10));
+    assert!(view(&mut a).detail.is_none());
+
+    // Esc closes an open detail view.
+    assert!(a.on_key(Key::Enter, 10));
+    assert!(a.on_key(Key::Esc, 10));
+    assert!(view(&mut a).detail.is_none());
+    assert!(!a.on_key(Key::Esc, 10));
+}
+
+#[test]
+fn filter_cycles_configurations() {
+    let t = TempLog::new("filter");
+    t.reset(&format!(
+        "{}{}{}{}{}",
+        rec(
+            4.0,
+            "hy.com",
+            "TLSv13",
+            "TLS_A",
+            Some("X25519MLKEM768"),
+            false
+        ),
+        rec(3.0, "cl.com", "TLSv13", "TLS_A", Some("X25519"), false),
+        rec(2.0, "re.com", "TLSv12", "TLS_B", None, true),
+        rec(1.5, "uk.com", "TLSv12", "TLS_C", None, false),
+        rec(1.0, "old.com", "TLSv11", "TLS_D", Some("SECP256R1"), false),
+    ));
+    let mut a = started(&t);
+    let v = view(&mut a);
+    assert_eq!(v.rows.len(), 5);
+    assert!(!v.header_text.contains("filter"));
+
+    // f: all → hybrid.
+    assert!(a.on_key(Key::Filter, 5));
+    let v = view(&mut a);
+    assert_eq!(v.rows.len(), 1);
+    assert_eq!(v.rows[0].cells[0].text, "hy.com");
+    assert!(v.header_text.contains("filter hybrid"));
+
+    // The distribution bar keeps describing every configuration.
+    assert_eq!(v.distribution.total(), 5);
+
+    // f: hybrid → classical.
+    assert!(a.on_key(Key::Filter, 5));
+    let v = view(&mut a);
+    assert_eq!(v.rows[0].cells[0].text, "cl.com");
+    assert!(v.header_text.contains("filter classical"));
+
+    // f: classical → other (RESUMED and UNKNOWN).
+    assert!(a.on_key(Key::Filter, 5));
+    let v = view(&mut a);
+    assert_eq!(v.rows.len(), 2);
+    assert!(v.header_text.contains("filter other"));
+
+    // f: other → tls 1.3.
+    assert!(a.on_key(Key::Filter, 5));
+    let v = view(&mut a);
+    assert_eq!(v.rows.len(), 2);
+    assert!(v.rows.iter().all(|r| r.cells[1].text == "1.3"));
+    assert!(v.header_text.contains("filter tls 1.3"));
+
+    // f: tls 1.3 → tls 1.2.
+    assert!(a.on_key(Key::Filter, 5));
+    let v = view(&mut a);
+    assert_eq!(v.rows.len(), 2);
+    assert!(v.rows.iter().all(|r| r.cells[1].text == "1.2"));
+    assert!(v.header_text.contains("filter tls 1.2"));
+
+    // f: tls 1.2 → legacy (TLS 1.1, 1.0 and SSL).
+    assert!(a.on_key(Key::Filter, 5));
+    let v = view(&mut a);
+    assert_eq!(v.rows.len(), 1);
+    assert_eq!(v.rows[0].cells[0].text, "old.com");
+    assert!(v.header_text.contains("filter legacy"));
+
+    // f: legacy → non-1.3: everything that is not TLS 1.3.
+    assert!(a.on_key(Key::Filter, 5));
+    let v = view(&mut a);
+    assert_eq!(v.rows.len(), 3);
+    assert!(v.rows.iter().all(|r| r.cells[1].text != "1.3"));
+    assert!(v.header_text.contains("filter non-1.3"));
+
+    // f: non-1.3 → all.
+    assert!(a.on_key(Key::Filter, 5));
+    let v = view(&mut a);
+    assert_eq!(v.rows.len(), 5);
+    assert!(!v.header_text.contains("filter"));
+}
+
+// --- Keys ---
+
+#[test]
+fn keys_move_clamp_and_jump() {
+    let t = TempLog::new("keys");
+    t.reset(&format!(
+        "{}{}{}",
+        rec(300.0, "a.com", "TLSv13", "TLS_A", None, false),
+        rec(200.0, "b.com", "TLSv13", "TLS_A", None, false),
+        rec(100.0, "c.com", "TLSv13", "TLS_A", None, false),
+    ));
+    let mut a = started(&t);
+    assert_eq!(view(&mut a).selected, Some(0));
+
+    a.on_key(Key::Down, 3);
+    assert_eq!(view(&mut a).selected, Some(1));
+    a.on_key(Key::Down, 3);
+    assert_eq!(view(&mut a).selected, Some(2));
+    // Clamped at the last row.
+    a.on_key(Key::Down, 3);
+    assert_eq!(view(&mut a).selected, Some(2));
+    a.on_key(Key::Up, 3);
+    assert_eq!(view(&mut a).selected, Some(1));
+
+    a.on_key(Key::Home, 3);
+    let v = view(&mut a);
+    assert_eq!(v.selected, Some(0));
+    // The selected row is marked; other rows are not.
+    assert!(v.rows[0].selected);
+    assert!(!v.rows[1].selected);
+    a.on_key(Key::PgDn, 2);
+    assert_eq!(view(&mut a).selected, Some(2));
+    a.on_key(Key::PgUp, 2);
+    assert_eq!(view(&mut a).selected, Some(0));
+    a.on_key(Key::End, 3);
+    assert_eq!(view(&mut a).selected, Some(2));
+
+    // Any other key has no effect.
+    assert!(!a.on_key(Key::Other, 3));
+    assert_eq!(view(&mut a).selected, Some(2));
+}
+
+#[test]
+fn selection_follows_its_row_through_a_resort() {
+    let t = TempLog::new("follow");
+    t.reset(&format!(
+        "{}{}{}",
+        rec(300.0, "a.com", "TLSv13", "TLS_A", None, false),
+        rec(200.0, "b.com", "TLSv13", "TLS_A", None, false),
+        rec(100.0, "c.com", "TLSv13", "TLS_A", None, false),
+    ));
+    let mut a = started(&t);
+    a.on_key(Key::Down, 3); // select b.com
+    assert_eq!(view(&mut a).selected, Some(1));
+
+    t.append(&rec(400.0, "c.com", "TLSv13", "TLS_A", None, false));
+    a.poll();
+
+    let v = view(&mut a);
+    // New order: c.com (400), a.com (300), b.com (200).
+    assert_eq!(texts(&v)[2][0], "b.com");
+    assert_eq!(v.selected, Some(2));
+}
