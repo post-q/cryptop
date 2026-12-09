@@ -59,6 +59,9 @@ impl Cell {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowView {
     pub selected: bool,
+    /// Table is dimmed underneath the modal: muted foreground, no
+    /// emphasis and no selection strip.
+    pub dim: bool,
     pub cells: Vec<Cell>,
 }
 
@@ -127,6 +130,191 @@ impl Distribution {
     }
 }
 
+/// One label/value line of a modal section.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModalRow {
+    pub label: String,
+    pub value: String,
+    pub fg: Rgb,
+    pub bold: bool,
+}
+
+/// A titled group of label/value rows inside the modal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModalSection {
+    pub title: String,
+    pub rows: Vec<ModalRow>,
+}
+
+/// Preferred modal width in cells; content may ask for less, the
+/// viewport may force less.
+pub const MODAL_MAX_W: u16 = 80;
+
+/// One styled run of text in a wrapped modal line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModalSpan {
+    pub text: String,
+    pub fg: Rgb,
+    pub bold: bool,
+}
+
+/// One pre-wrapped line of modal content, ready to render.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ModalLine {
+    pub spans: Vec<ModalSpan>,
+}
+
+/// The renderable form of the modal: wrapped lines plus the geometry
+/// for the current terminal. Recomputed from the frame size on every
+/// view model build; nothing is cached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModalContent {
+    /// All wrapped lines; rendering shows the `scroll`-offset window.
+    pub lines: Vec<ModalLine>,
+    pub scrollable: bool,
+    /// Clamped scroll offset (top line index).
+    pub scroll: usize,
+    /// Outer modal size for the current viewport.
+    pub w: u16,
+    pub h: u16,
+    /// Full-screen mode: the modal takes the whole viewport.
+    pub full: bool,
+}
+
+impl ModalContent {
+    /// The scrollable body height inside the border.
+    pub fn body_h(&self) -> u16 {
+        self.h.saturating_sub(2)
+    }
+}
+
+const MODAL_LABEL_W: u16 = 15; // label column plus one gap column
+const MODAL_MIN_VALUE_W: u16 = 10;
+const MODAL_MIN_VIEWPORT_W: u16 = MODAL_LABEL_W + MODAL_MIN_VALUE_W + 2; // 27
+const MODAL_MIN_VIEWPORT_H: u16 = 8;
+
+/// Lay the modal out for the current viewport: width from the
+/// content, capped at `MODAL_MAX_W` and the viewport (outer margin 2,
+/// progressively reduced on narrow terminals); height from the wrapped
+/// content with the same progressive vertical margins; full-screen
+/// detail view when the viewport is too small for anything else. The
+/// scroll offset is clamped against the wrapped content.
+pub fn modal_content(
+    sections: &[ModalSection],
+    width: u16,
+    height: u16,
+    scroll: usize,
+) -> ModalContent {
+    let full = width < MODAL_MIN_VIEWPORT_W || height < MODAL_MIN_VIEWPORT_H;
+    let natural = sections
+        .iter()
+        .flat_map(|s| s.rows.iter().map(|r| r.value.chars().count() as u16))
+        .chain(sections.iter().map(|s| s.title.chars().count() as u16 + 2))
+        .max()
+        .unwrap_or(0)
+        .saturating_add(MODAL_LABEL_W + 2);
+
+    let (w, h) = if full {
+        (width, height)
+    } else {
+        // Width: preferred 80, content-sized, margin 2; margins
+        // shrink to 1 and 0 before the panel ever overflows.
+        let w = if natural <= width.saturating_sub(4) {
+            MODAL_MAX_W.min(natural).min(width.saturating_sub(4))
+        } else if natural <= width.saturating_sub(2) {
+            MODAL_MAX_W.min(natural).min(width.saturating_sub(2))
+        } else {
+            MODAL_MAX_W.min(natural).min(width)
+        };
+        let value_w = w.saturating_sub(2 + MODAL_LABEL_W).max(1);
+        let content_h = build_lines(sections, value_w).len() as u16 + 2;
+        // Height: margin 2 on both sides always; content taller than
+        // that scrolls instead of eating into the margins.
+        let h = content_h.min(height.saturating_sub(4));
+        (w, h)
+    };
+
+    let value_w = w.saturating_sub(2 + MODAL_LABEL_W).max(1);
+    let lines = build_lines(sections, value_w);
+    let body_h = h.saturating_sub(2) as usize;
+    let scrollable = lines.len() > body_h;
+    let max_scroll = lines.len().saturating_sub(body_h);
+    ModalContent {
+        scrollable,
+        scroll: scroll.min(max_scroll),
+        w,
+        h,
+        full,
+        lines,
+    }
+}
+
+/// Wrap the sections into styled lines: section titles accent-bold,
+/// labels muted in a fixed column, values wrapping, never truncating.
+fn build_lines(sections: &[ModalSection], value_w: u16) -> Vec<ModalLine> {
+    let value_w = value_w as usize;
+    let mut lines = Vec::new();
+    for (si, section) in sections.iter().enumerate() {
+        if si > 0 {
+            lines.push(ModalLine::default());
+        }
+        lines.push(ModalLine {
+            spans: vec![ModalSpan {
+                text: format!(" {} ", section.title),
+                fg: ACCENT,
+                bold: true,
+            }],
+        });
+        for row in &section.rows {
+            for (j, chunk) in wrap(&row.value, value_w).into_iter().enumerate() {
+                let value = ModalSpan {
+                    text: chunk,
+                    fg: row.fg,
+                    bold: row.bold,
+                };
+                if j == 0 {
+                    lines.push(ModalLine {
+                        spans: vec![
+                            ModalSpan {
+                                text: format!(
+                                    "{:<width$} ",
+                                    row.label,
+                                    width = MODAL_LABEL_W as usize - 1
+                                ),
+                                fg: MUTED,
+                                bold: false,
+                            },
+                            value,
+                        ],
+                    });
+                } else {
+                    // Wrapped continuation under the value column.
+                    lines.push(ModalLine {
+                        spans: vec![
+                            ModalSpan {
+                                text: " ".repeat(MODAL_LABEL_W as usize),
+                                fg: MUTED,
+                                bold: false,
+                            },
+                            value,
+                        ],
+                    });
+                }
+            }
+        }
+    }
+    lines
+}
+
+/// Chunk `text` into runs of at most `width` characters.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= width {
+        return vec![text.to_string()];
+    }
+    chars.chunks(width).map(|c| c.iter().collect()).collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ViewModel {
     /// Header line as plain text.
@@ -137,8 +325,11 @@ pub struct ViewModel {
     /// All rows in sort order; `selected` marks the highlighted one.
     pub rows: Vec<RowView>,
     pub footer: Vec<Cell>,
-    /// Full, untruncated values of the selected row, when open.
-    pub detail: Option<Vec<Cell>>,
+    /// The modal's semantic content for the selected row, when open.
+    pub modal: Option<Vec<ModalSection>>,
+    /// The same modal laid out for the current viewport: wrapped
+    /// lines, geometry and scroll state.
+    pub modal_view: Option<ModalContent>,
     pub selected: Option<usize>,
     /// First visible row index.
     pub top: usize,
@@ -228,6 +419,100 @@ fn with_hash(cipher: &str, hash: &str) -> String {
         cipher.to_string()
     } else {
         format!("{cipher} / {hash}")
+    }
+}
+
+/// The cryptographic components of a cipher suite, parsed from the
+/// raw identifier for the modal. `kx`/`auth` are `None` when the suite
+/// does not carry them (TLS 1.3 suites negotiate both outside the
+/// suite) — unavailable information is distinct from that.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CipherParts {
+    pub kx: Option<String>,
+    pub auth: Option<Auth>,
+    pub cipher: String,
+    pub hash: String,
+}
+
+/// Authentication as named by the suite, or none by design
+/// (anonymous suites carry no authentication at all).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Auth {
+    Named(String),
+    Anonymous,
+}
+
+pub fn cipher_parts(raw: &str) -> CipherParts {
+    let unknown = |cipher: &str, hash: &str| CipherParts {
+        kx: None,
+        auth: None,
+        cipher: cipher.to_string(),
+        hash: hash.to_string(),
+    };
+    if raw == "?" {
+        return unknown("unknown", "unknown");
+    }
+    let name = raw.strip_prefix("TLS_").unwrap_or(raw);
+    let split = ["SHA256", "SHA384", "SM3"]
+        .iter()
+        .find_map(|h| name.strip_suffix(&format!("_{h}")).map(|core| (core, *h)));
+    let (core, hash) = match split {
+        Some((core, hash)) => (core, hash),
+        None => (name, "unknown"),
+    };
+    let pretty = |s: &str| {
+        let d = s.replace('_', "-");
+        if d == "CHACHA20-POLY1305" {
+            "ChaCha20-Poly1305".to_string()
+        } else {
+            d
+        }
+    };
+    let Some((kx_auth, cipher)) = core.split_once("_WITH_") else {
+        // No WITH: a TLS 1.3 suite carries neither key exchange nor
+        // authentication; the symmetric part and hash are known.
+        return CipherParts {
+            kx: None,
+            auth: None,
+            cipher: pretty(core),
+            hash: hash.to_string(),
+        };
+    };
+
+    // TLS 1.2: `KX_AUTH_WITH_…`. A bare RSA suite is RSA key
+    // transport — the key exchange — and still authenticates with an
+    // RSA certificate.
+    const KX_PREFIXES: [&str; 5] = ["ECDHE", "DHE", "ECDH", "DH", "SRP_SHA"];
+    let (kx, auth) = if kx_auth == "RSA" {
+        (
+            "RSA (key transport)".to_string(),
+            Some(Auth::Named("RSA".to_string())),
+        )
+    } else {
+        match KX_PREFIXES.iter().find_map(|p| {
+            kx_auth
+                .strip_prefix(&format!("{p}_"))
+                .map(|rest| (*p, Some(rest)))
+                .or((kx_auth == *p).then_some((*p, None)))
+        }) {
+            Some((p, rest)) => (
+                p.to_string(),
+                rest.map(|rest| match rest {
+                    "anon" => Auth::Anonymous,
+                    other => Auth::Named(pretty(other)),
+                }),
+            ),
+            // Unknown breakdown (PSK, SRP, …): report the whole left
+            // side as the suite's key material, authentication
+            // unknown.
+            None => (pretty(kx_auth), None),
+        }
+    };
+    CipherParts {
+        kx: Some(kx),
+        auth,
+        cipher: pretty(cipher),
+        hash: hash.to_string(),
     }
 }
 

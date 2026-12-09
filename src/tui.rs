@@ -6,7 +6,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState};
 
 use crate::view::{
-    ACCENT, AMBER, BG, BORDER, Cell, Distribution, MINT, MUTED, Rgb, SELECT, ViewModel, Widths,
+    ACCENT, AMBER, BG, BORDER, Cell, Distribution, MINT, MUTED, ModalContent, Rgb, SELECT,
+    ViewModel, Widths,
 };
 
 pub fn draw(f: &mut ratatui::Frame, vm: &ViewModel) {
@@ -102,12 +103,6 @@ pub fn draw(f: &mut ratatui::Frame, vm: &ViewModel) {
                 &mut state,
             );
         }
-        if let Some(detail) = &vm.detail {
-            f.render_widget(
-                Paragraph::new(line(detail)),
-                rect(x, rows_y + vm.visible as u16, width, 1),
-            );
-        }
     }
 
     f.render_widget(rule(width), rect(x, sep_y, width, 1));
@@ -115,29 +110,110 @@ pub fn draw(f: &mut ratatui::Frame, vm: &ViewModel) {
         Paragraph::new(line(&vm.footer)),
         rect(x, sep_y + 1, width, 1),
     );
+    // The modal goes last: it cleanly covers anything it overlaps.
+    if let Some(content) = &vm.modal_view {
+        draw_modal(f, content);
+    }
+}
+
+/// The modal: dark panel with a rounded border, centred in the whole
+/// viewport by ratatui's `centered`. The geometry was computed from
+/// the current frame in the view model; nothing here is cached.
+fn draw_modal(f: &mut ratatui::Frame, content: &ModalContent) {
+    let viewport = f.area();
+    let modal = if content.full {
+        viewport
+    } else {
+        viewport.centered(
+            ratatui::layout::Constraint::Length(content.w),
+            ratatui::layout::Constraint::Length(content.h),
+        )
+    };
+
+    // Erase the screen under the modal, then the panel on top. The
+    // title stays at the top; the keyboard hint sits on the bottom
+    // border and shows the scroll controls when they apply.
+    f.render_widget(ratatui::widgets::Clear, modal);
+    let hint = if content.scrollable {
+        " ↑↓ scroll · Esc close "
+    } else {
+        " Esc close "
+    };
+    f.render_widget(
+        Block::default()
+            .borders(ratatui::widgets::Borders::ALL)
+            .border_type(ratatui::widgets::BorderType::Rounded)
+            .style(Style::new().bg(color(BG)))
+            .border_style(Style::new().fg(color(BORDER)).bg(color(BG)))
+            .title_top(Line::from(Span::styled(
+                " detail ",
+                Style::new().fg(color(MUTED)).bg(color(BG)),
+            )))
+            .title_bottom(
+                Line::from(Span::styled(
+                    hint,
+                    Style::new().fg(color(MUTED)).bg(color(BG)),
+                ))
+                .right_aligned(),
+            ),
+        modal,
+    );
+
+    // The wrapped lines, windowed by the scroll offset.
+    let inner_h = modal.height.saturating_sub(2) as usize;
+    let start = content.scroll.min(content.lines.len());
+    let end = (start + inner_h).min(content.lines.len());
+    let lines: Vec<Line<'static>> = content.lines[start..end]
+        .iter()
+        .map(|l| {
+            Line::from(
+                l.spans
+                    .iter()
+                    .map(|s| {
+                        let mut st = Style::new().fg(color(s.fg)).bg(color(BG));
+                        if s.bold {
+                            st = st.bold();
+                        }
+                        Span::styled(s.text.clone(), st)
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    f.render_widget(
+        Paragraph::new(lines).style(Style::new().bg(color(BG))),
+        ratatui::layout::Rect {
+            x: modal.x + 1,
+            y: modal.y + 1,
+            width: modal.width.saturating_sub(2),
+            height: modal.height.saturating_sub(2),
+        },
+    );
 }
 
 /// One row's cells as (text, fg, right-aligned): the selection
 /// indicator first, then DOMAIN, TLS, KX, CIPHER, CONNS, LAST SEEN.
+/// While the modal is open everything is muted and unemphasized.
 fn row_cells(row: &crate::view::RowView) -> Vec<(String, Rgb, bool)> {
     let mut cells = Vec::with_capacity(row.cells.len() + 1);
     cells.push((
-        if row.selected {
+        if row.selected && !row.dim {
             "▌".to_string()
         } else {
             " ".to_string()
         },
-        if row.selected { ACCENT } else { BG },
+        if row.selected && !row.dim { ACCENT } else { BG },
         false,
     ));
     for (i, cell) in row.cells.iter().enumerate() {
-        cells.push((cell.text.clone(), cell.fg, i == 4));
+        let fg = if row.dim { MUTED } else { cell.fg };
+        cells.push((cell.text.clone(), fg, i == 4));
     }
     cells
 }
 
 fn row_bg(row: &crate::view::RowView) -> Rgb {
-    if row.selected { SELECT } else { BG }
+    if row.selected && !row.dim { SELECT } else { BG }
 }
 
 /// The seven column rects, identical for the header and every row.

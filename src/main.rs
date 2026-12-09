@@ -36,6 +36,8 @@ fn main() -> ExitCode {
     }));
     let interval = Duration::from_secs(cli.interval);
     let mut deadline = Instant::now() + interval;
+    // For double-click detection: last left click's position and time.
+    let mut last_click: Option<((u16, u16), Instant)> = None;
     let mut height = 24usize;
     // The number of visible table rows; PgUp/PgDn move one page of it.
     let mut page = 1usize;
@@ -65,7 +67,10 @@ fn main() -> ExitCode {
                         dirty |= app.on_key(key, page);
                     }
                     // The wheel moves the selection three rows per
-                    // notch; the table scrolls with it.
+                    // notch (or scrolls the modal body); the table
+                    // scrolls with it. A left click selects the row
+                    // clicked; a second click at the same cell within
+                    // half a second toggles the detail modal.
                     Event::Mouse(mouse) => match mouse.kind {
                         crossterm::event::MouseEventKind::ScrollUp => {
                             for _ in 0..3 {
@@ -76,6 +81,23 @@ fn main() -> ExitCode {
                             for _ in 0..3 {
                                 dirty |= app.on_key(Key::Down, page);
                             }
+                        }
+                        crossterm::event::MouseEventKind::Down(
+                            crossterm::event::MouseButton::Left,
+                        ) => {
+                            let pos = (mouse.column, mouse.row);
+                            let double = last_click.take().is_some_and(|(p, t)| {
+                                p == pos && t.elapsed() < Duration::from_millis(500)
+                            });
+                            last_click = Some((pos, Instant::now()));
+                            dirty |= app.on_key(
+                                if double {
+                                    Key::Space
+                                } else {
+                                    Key::Click(mouse.row)
+                                },
+                                page,
+                            );
                         }
                         _ => {}
                     },
@@ -114,7 +136,7 @@ fn map_key(key: &KeyEvent) -> Key {
         KeyCode::PageDown => Key::PgDn,
         KeyCode::Home => Key::Home,
         KeyCode::End => Key::End,
-        KeyCode::Enter => Key::Enter,
+        KeyCode::Char(' ') => Key::Space,
         KeyCode::Esc => Key::Esc,
         _ => Key::Other,
     }

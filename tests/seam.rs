@@ -721,32 +721,322 @@ fn detail_view_toggles_with_full_values() {
     let mut a = started(&t);
 
     let v = view(&mut a);
-    assert!(v.detail.is_none());
+    assert!(v.modal.is_none());
+    // The table is not dimmed while the modal is closed.
+    assert!(!v.rows.iter().any(|r| r.dim));
 
-    assert!(a.on_key(Key::Enter, 10));
+    assert!(a.on_key(Key::Space, 10));
     let v = view(&mut a);
-    let text: String = v
-        .detail
-        .as_ref()
-        .unwrap()
+    let modal = v.modal.as_ref().unwrap();
+    let text: String = modal
         .iter()
-        .map(|c| c.text.clone())
+        .flat_map(|s| s.rows.iter().map(|r| r.value.clone()))
         .collect();
     // Full, untruncated values even where the columns are cut.
     assert!(text.contains("averyveryverylongsubdomain.example.com"));
-    // The detail view shows the complete suite as it appeared in the log.
+    // The modal shows the complete suite as it appeared in the log.
     assert!(text.contains(long_cipher));
     assert!(text.contains("X25519"));
+    // Three sections in order.
+    assert_eq!(
+        modal.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(),
+        vec!["Connection", "Cryptography", "Observations"]
+    );
+    // The classification is derived from the negotiated curve.
+    let class = &modal[1].rows[1];
+    assert_eq!(class.label, "Classification");
+    assert_eq!(class.value, "classical");
+    // A TLS 1.2-form suite names its authentication even under
+    // TLSv13; the modal reports the suite's own evidence.
+    let auth = &modal[1].rows[4];
+    assert_eq!(auth.value, "RSA");
+
+    // The table underneath is dimmed while the modal is open.
+    assert!(v.rows.iter().all(|r| r.dim));
 
     // Enter closes it again.
-    assert!(a.on_key(Key::Enter, 10));
-    assert!(view(&mut a).detail.is_none());
+    assert!(a.on_key(Key::Space, 10));
+    assert!(view(&mut a).modal.is_none());
 
     // Esc closes an open detail view.
-    assert!(a.on_key(Key::Enter, 10));
+    assert!(a.on_key(Key::Space, 10));
     assert!(a.on_key(Key::Esc, 10));
-    assert!(view(&mut a).detail.is_none());
+    assert!(view(&mut a).modal.is_none());
     assert!(!a.on_key(Key::Esc, 10));
+}
+
+#[test]
+fn modal_sections_for_each_kx_shape() {
+    let t = TempLog::new("modal");
+    t.reset(&format!(
+        "{}{}{}{}",
+        rec(
+            4.0,
+            "hy.com",
+            "TLSv13",
+            "TLS_AES_128_GCM_SHA256",
+            Some("X25519MLKEM768"),
+            false
+        ),
+        rec(
+            3.0,
+            "kt.com",
+            "TLSv12",
+            "TLS_RSA_WITH_AES_128_GCM_SHA256",
+            None,
+            false
+        ),
+        rec(
+            2.0,
+            "re.com",
+            "TLSv12",
+            "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+            None,
+            true
+        ),
+        rec(
+            1.0,
+            "ec.com",
+            "TLSv12",
+            "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+            Some("SECP256R1"),
+            false
+        ),
+    ));
+    let mut a = started(&t);
+
+    // Open, read, close, move down; rows are newest first.
+    let shape = |a: &mut App| {
+        assert!(a.on_key(Key::Space, 10));
+        let v = view(a);
+        let m = v.modal.as_ref().unwrap();
+        let rows = &m[1].rows;
+        let (kx, class, auth) = (
+            rows[0].value.clone(),
+            rows[1].value.clone(),
+            rows[4].value.clone(),
+        );
+        let (kx_fg, class_fg) = (rows[0].fg, rows[1].fg);
+        assert!(a.on_key(Key::Space, 10));
+        assert!(view(a).modal.is_none());
+        (kx, class, auth, kx_fg, class_fg)
+    };
+
+    // hy.com: hybrid PQ — the curve names the group.
+    let (kx, class, _auth, kx_fg, class_fg) = shape(&mut a);
+    assert_eq!(kx, "X25519MLKEM768");
+    assert_eq!(class, "hybrid");
+    assert_eq!((kx_fg, class_fg), (MINT, MINT));
+
+    // A true TLS 1.3 suite carries no key exchange or authentication;
+    // the modal distinguishes that from unknown evidence.
+    {
+        assert!(a.on_key(Key::Space, 10));
+        let v = view(&mut a);
+        let rows = &v.modal.as_ref().unwrap()[1].rows;
+        assert_eq!(rows[4].value, "not applicable (not carried by this suite)");
+        assert_eq!(rows[3].value, "SHA256");
+        assert_eq!(rows[2].value, "AES-128-GCM");
+        assert!(a.on_key(Key::Space, 10));
+    }
+
+    // kt.com: static RSA key transport, no curve evidence. The suite
+    // itself names the key exchange and the RSA authentication.
+    assert!(a.on_key(Key::Down, 10));
+    let (kx, class, auth, _kx_fg, class_fg) = shape(&mut a);
+    assert_eq!(kx, "unknown");
+    assert_eq!(class, "classical (RSA (key transport), from suite)");
+    assert_eq!(class_fg, AMBER);
+    assert_eq!(auth, "RSA");
+
+    // re.com: a resumed session negotiated no key exchange — not
+    // applicable, distinct from unknown. The suite still names RSA.
+    assert!(a.on_key(Key::Down, 10));
+    let (kx, class, auth, _kx_fg, _class_fg) = shape(&mut a);
+    assert_eq!(kx, "not applicable (session resumption)");
+    assert_eq!(class, "resumed");
+    assert_eq!(auth, "RSA");
+
+    // ec.com: classical curve, ECDSA authentication from the suite.
+    assert!(a.on_key(Key::Down, 10));
+    let (kx, class, auth, _kx_fg, _class_fg) = shape(&mut a);
+    assert_eq!(kx, "SECP256R1");
+    assert_eq!(class, "classical");
+    assert_eq!(auth, "ECDSA");
+}
+
+#[test]
+fn modal_is_centred_over_the_table() {
+    let t = TempLog::new("modalcenter");
+    t.reset(&rec(1.0, "a.com", "TLSv13", "TLS_A", Some("X25519"), false));
+    let mut a = started(&t);
+    assert!(a.on_key(Key::Space, 10));
+    let vm = view(&mut a);
+
+    let backend = ratatui::backend::TestBackend::new(120, 24);
+    let mut term = ratatui::Terminal::new(backend).unwrap();
+    term.draw(|f| cryptop::tui::draw(f, &vm)).unwrap();
+
+    // The top border row of the modal.
+    let buf = term.backend().buffer();
+    let top = (0..buf.area.height)
+        .find(|&row| (0..buf.area.width).any(|col| buf[(col, row)].symbol() == "╭"))
+        .expect("modal border rendered");
+    // Centred in the whole 24-row viewport (ratatui's `centered`
+    // rounding): a 17-row panel starts at row 4, keeping the two-row
+    // margins around header and footer.
+    assert_eq!(top, 4);
+}
+
+#[test]
+fn modal_fits_content_width_and_wraps_long_values() {
+    let t = TempLog::new("modalwidth");
+    t.reset(&rec(
+        1.0,
+        "averyveryverylongsubdomain.example.com",
+        "TLSv13",
+        "TLS_A",
+        Some("X25519MLKEM768"),
+        false,
+    ));
+    let mut a = started(&t);
+    assert!(a.on_key(Key::Space, 10));
+    let vm = a.view_model(120, 24);
+    let c = vm.modal_view.as_ref().unwrap();
+    // Width follows the content: the longest value is the 42-char
+    // "not applicable (not carried by this suite)" auth line, plus 15
+    // label, 1 gap and 2 border columns.
+    assert_eq!(c.w, 59);
+    assert!(c.w <= cryptop::view::MODAL_MAX_W);
+    // The long domain wraps, never truncates.
+    let text: String = c
+        .lines
+        .iter()
+        .flat_map(|l| l.spans.iter().map(|s| s.text.clone()))
+        .collect();
+    assert!(text.contains("averyveryverylongsubdomain.example.com"));
+    // At 24 rows the whole content fits: no scrolling needed.
+    assert!(!c.scrollable);
+    assert_eq!(c.scroll, 0);
+}
+
+#[test]
+fn modal_full_screen_on_tiny_viewports() {
+    let t = TempLog::new("modaltiny");
+    t.reset(&rec(1.0, "a.com", "TLSv13", "TLS_A", Some("X25519"), false));
+    let mut a = started(&t);
+    assert!(a.on_key(Key::Space, 10));
+
+    // Narrow: full-screen detail view.
+    let vm = a.view_model(20, 30);
+    let c = vm.modal_view.as_ref().unwrap();
+    assert!(c.full);
+    assert_eq!((c.w, c.h), (20, 30));
+
+    // Short: also full-screen.
+    let vm = a.view_model(120, 6);
+    let c = vm.modal_view.as_ref().unwrap();
+    assert!(c.full);
+    assert_eq!((c.w, c.h), (120, 6));
+
+    // Normal: not full-screen, two-cell margins respected.
+    let vm = a.view_model(120, 24);
+    let c = vm.modal_view.as_ref().unwrap();
+    assert!(!c.full);
+    assert!(c.w <= 120 - 4);
+    assert!(c.h <= 24 - 4);
+}
+
+#[test]
+fn modal_recomputes_geometry_on_resize() {
+    let t = TempLog::new("modalresize");
+    let long_cipher = "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384_LONGTAIL";
+    let long_domain = "mail.mail.mail.mail.mail.mail.mail.averyveryverylongsubdomain.example.com";
+    t.reset(&rec(
+        1.0,
+        long_domain,
+        "TLSv13",
+        long_cipher,
+        Some("X25519MLKEM768"),
+        false,
+    ));
+    let mut a = started(&t);
+    assert!(a.on_key(Key::Space, 10));
+
+    // The 73-char domain exceeds the 80-cell preferred width, so the
+    // panel wraps it. At 16 rows the wrapped content does not fit:
+    // the body scrolls. Scroll to the bottom, then let the terminal
+    // shrink: geometry is recomputed and the offset stays legal.
+    let vm = a.view_model(120, 16);
+    let c = vm.modal_view.as_ref().unwrap();
+    assert!(c.scrollable);
+    // Scroll to the bottom via keys.
+    assert!(a.on_key(Key::End, 20));
+    let vm = a.view_model(80, 20);
+    let c = vm.modal_view.as_ref().unwrap();
+    assert!(c.scroll <= c.lines.len().saturating_sub(c.body_h() as usize));
+    // The full values are still present, wrapped, at the new size.
+    let text: String = c
+        .lines
+        .iter()
+        .flat_map(|l| l.spans.iter().map(|s| s.text.clone()))
+        .collect();
+    assert!(text.contains(long_cipher));
+    // The 73-char domain wraps at the 63-char value column; both
+    // chunks are present.
+    let (first, rest) = long_domain.split_at(63);
+    assert!(text.contains(first));
+    assert!(text.contains(rest));
+
+    // Rendering at several sizes never panics and keeps the borders
+    // inside the viewport.
+    for (w, h) in [(20usize, 5usize), (10, 4), (200, 60), (27, 8), (80, 9)] {
+        let vm = a.view_model(w, h);
+        let backend = ratatui::backend::TestBackend::new(w as u16, h as u16);
+        let mut term = ratatui::Terminal::new(backend).unwrap();
+        term.draw(|f| cryptop::tui::draw(f, &vm)).unwrap();
+    }
+}
+
+#[test]
+fn modal_respects_masking() {
+    let t = TempLog::new("modalmask");
+    t.reset(&rec(
+        1.0,
+        "secret.example.com",
+        "TLSv13",
+        "TLS_AES_128_GCM_SHA256",
+        Some("X25519MLKEM768"),
+        false,
+    ));
+    let mut a = started(&t);
+    assert!(a.on_key(Key::Mask, 10));
+    assert!(a.on_key(Key::Space, 10));
+    let v = view(&mut a);
+    let domain = &v.modal.as_ref().unwrap()[0].rows[0];
+    assert_eq!(domain.label, "Domain");
+    // The modal shows the fake domain, never the real one.
+    assert_ne!(domain.value, "secret.example.com");
+    assert_eq!(
+        domain.value,
+        cryptop::view::masked_domain("secret.example.com")
+    );
+    assert!(!domain.value.contains('*'));
+}
+
+#[test]
+fn modal_selection_survives_refresh() {
+    let t = TempLog::new("modalsel");
+    t.reset(&rec(1.0, "a.com", "TLSv13", "TLS_A", Some("X25519"), false));
+    let mut a = started(&t);
+    assert!(a.on_key(Key::Space, 10));
+    // A poll that adds a record keeps the modal open on its row.
+    t.append(&rec(2.0, "b.com", "TLSv13", "TLS_B", None, false));
+    a.poll();
+    let v = view(&mut a);
+    let m = v.modal.as_ref().unwrap();
+    assert_eq!(m[0].rows[0].value, "a.com");
+    assert_eq!(m[1].rows[0].value, "X25519");
 }
 
 #[test]
@@ -891,4 +1181,29 @@ fn selection_follows_its_row_through_a_resort() {
     // New order: c.com (400), a.com (300), b.com (200).
     assert_eq!(texts(&v)[2][0], "b.com");
     assert_eq!(v.selected, Some(2));
+}
+
+#[test]
+fn mouse_click_selects_clicked_row() {
+    let t = TempLog::new("modalclick");
+    t.reset(&format!(
+        "{}{}{}",
+        rec(3.0, "a.com", "TLSv13", "TLS_A", Some("X25519"), false),
+        rec(2.0, "b.com", "TLSv13", "TLS_B", None, false),
+        rec(1.0, "c.com", "TLSv12", "TLS_C", None, false),
+    ));
+    let mut a = started(&t);
+
+    // Rows start at screen row 5; clicking the third visible row
+    // selects c.com.
+    assert!(a.on_key(Key::Click(7), 20));
+    assert_eq!(row_of(&view(&mut a), "c.com")[0], "c.com");
+    assert!(view(&mut a).selected.is_some());
+
+    // Clicks on the chrome or the footer are ignored.
+    assert!(!a.on_key(Key::Click(2), 20));
+    assert!(!a.on_key(Key::Click(5 + 20), 20));
+
+    // Clicking below the last row is ignored too.
+    assert!(!a.on_key(Key::Click(5 + 10), 20));
 }

@@ -10,6 +10,10 @@ use crate::view::{
     self, ACCENT, AMBER, BORDER, Cell, Distribution, MINT, MUTED, RED, RowView, TEXT, ViewModel,
 };
 
+/// Screen rows above the table body: header, blank, distribution,
+/// rule, column header.
+const ROWS_TOP: usize = 5;
+
 /// Keyboard input, mapped from the terminal's key events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
@@ -21,11 +25,13 @@ pub enum Key {
     End,
     Mask,
     /// Toggle the detail view of the selected row.
-    Enter,
+    Space,
     /// Close the detail view.
     Esc,
     /// Cycle the configuration filter.
     Filter,
+    /// Left mouse click on the table row at the given screen row.
+    Click(u16),
     Quit,
     Other,
 }
@@ -107,6 +113,10 @@ pub struct App {
     selection: Option<RowKey>,
     /// First visible row index.
     top: usize,
+    /// Modal body scroll offset (top wrapped line index).
+    modal_scroll: usize,
+    /// Highest legal modal scroll offset, as of the last view model.
+    modal_max_scroll: usize,
 }
 
 impl App {
@@ -129,6 +139,8 @@ impl App {
             shown: Vec::new(),
             selection: None,
             top: 0,
+            modal_scroll: 0,
+            modal_max_scroll: 0,
         }
     }
 
@@ -246,11 +258,12 @@ impl App {
                 self.masked = !self.masked;
                 true
             }
-            Key::Enter => {
+            Key::Space => {
                 if self.shown.is_empty() {
                     return false;
                 }
                 self.detail_on = !self.detail_on;
+                self.modal_scroll = 0;
                 true
             }
             Key::Esc => {
@@ -267,8 +280,41 @@ impl App {
                 self.normalize_selection();
                 true
             }
+            Key::Click(pos) => {
+                // A click on a table row selects that row. Rows start
+                // at `ROWS_TOP`; clicks elsewhere are ignored.
+                let pos = pos as usize;
+                if pos < ROWS_TOP || pos >= ROWS_TOP + page.max(1) {
+                    return false;
+                }
+                let idx = self.top + (pos - ROWS_TOP);
+                match self.shown.get(idx) {
+                    Some((key, _)) => {
+                        self.selection = Some(key.clone());
+                        true
+                    }
+                    None => false,
+                }
+            }
             Key::Other | Key::Quit => false,
             Key::Up | Key::Down | Key::PgUp | Key::PgDn | Key::Home | Key::End => {
+                // While the modal is open these scroll its body; the
+                // offset is clamped against the wrapped content.
+                if self.detail_on {
+                    let page = page.max(1);
+                    let old = self.modal_scroll;
+                    let new = match key {
+                        Key::Up => old.saturating_sub(1),
+                        Key::Down => (old + 1).min(self.modal_max_scroll),
+                        Key::PgUp => old.saturating_sub(page),
+                        Key::PgDn => (old + page).min(self.modal_max_scroll),
+                        Key::Home => 0,
+                        Key::End => self.modal_max_scroll,
+                        _ => old,
+                    };
+                    self.modal_scroll = new;
+                    return new != old;
+                }
                 let Some(idx) = self
                     .selection
                     .as_ref()
@@ -308,12 +354,12 @@ impl App {
             .selection
             .as_ref()
             .and_then(|s| self.shown.iter().position(|(k, _)| k == s));
-        let detail = self.detail_on && selected.is_some();
+        // The modal overlays the table without changing the layout.
+        let modal_open = self.detail_on && selected.is_some();
 
-        // Screen chrome: header, blank line, distribution bar, rule,
-        // column header, rule, footer; the detail view takes one more
-        // row.
-        let chrome = 7 + usize::from(detail);
+        // Screen chrome: the five rows above the table body plus the
+        // two footer rows.
+        let chrome = ROWS_TOP + 2;
         let visible = height.saturating_sub(chrome).max(1);
         let total = self.shown.len();
 
@@ -343,6 +389,10 @@ impl App {
                 };
                 RowView {
                     selected,
+                    // While the modal is open the table underneath is
+                    // dimmed: muted foreground, no emphasis, no
+                    // selection strip.
+                    dim: modal_open,
                     cells: vec![
                         Cell {
                             text: view::cut(&domain, widths.domain),
@@ -394,19 +444,27 @@ impl App {
             })
             .collect();
 
-        let detail_cells = if detail {
+        let modal = if modal_open {
             selected.map(|sel| {
                 let (key, state) = &self.shown[sel];
-                let domain = if masked {
-                    view::masked_domain(&key.domain)
-                } else {
-                    key.domain.clone()
-                };
-                detail_cells(&domain, key, state)
+                modal_sections(masked, key, state)
             })
         } else {
             None
         };
+        // Layout for the current viewport, recomputed every frame;
+        // the scroll offset is clamped and stored back so keys keep
+        // working against the real content height.
+        let modal_view = modal.as_ref().map(|sections| {
+            let content =
+                view::modal_content(sections, width as u16, height as u16, self.modal_scroll);
+            self.modal_scroll = content.scroll;
+            self.modal_max_scroll = content
+                .lines
+                .len()
+                .saturating_sub(content.body_h() as usize);
+            content
+        });
 
         let domains = self
             .map
@@ -495,7 +553,8 @@ impl App {
             col_header: col_header_cells(),
             rows,
             footer: footer_cells(),
-            detail: detail_cells,
+            modal,
+            modal_view,
             selected,
             top,
             visible,
@@ -537,23 +596,103 @@ fn tls_is_deprecated(tls: &str) -> bool {
     matches!(tls, "1.1" | "1.0") || tls.starts_with("SSL")
 }
 
-fn detail_cells(domain: &str, key: &RowKey, state: &RowState) -> Vec<Cell> {
-    let mut cells = Vec::new();
-    for (label, value) in [
-        ("DOMAIN", domain.to_string()),
-        ("TLS", key.tls.clone()),
-        ("KX", key.kx.clone()),
-        ("CIPHER", key.cipher.clone()),
-        ("conns", state.conns.to_string()),
-        ("last", view::format_ts(state.last_seen)),
-    ] {
-        if !cells.is_empty() {
-            cells.push(Cell::muted(" · "));
-        }
-        cells.push(Cell::muted(format!("{label} ")));
-        cells.push(Cell::text(value));
-    }
-    cells
+/// The modal's three sections for the selected row. Values are never
+/// truncated; masking applies to every domain reference. Facts come
+/// from the record only: the suite name names the symmetric cipher,
+/// hash and authentication; the curve names the key exchange group.
+/// "not applicable" marks mechanisms the suite or session does not
+/// carry at all, "unknown" marks missing evidence.
+fn modal_sections(masked: bool, key: &RowKey, state: &RowState) -> Vec<view::ModalSection> {
+    use view::{Auth, ModalRow, ModalSection};
+
+    let domain = if masked {
+        view::masked_domain(&key.domain)
+    } else {
+        key.domain.clone()
+    };
+    let rows = |label: &str, value: String, fg: view::Rgb, bold: bool| ModalRow {
+        label: label.to_string(),
+        value,
+        fg,
+        bold,
+    };
+
+    let parts = view::cipher_parts(&key.cipher);
+
+    // Classification precedence: a negotiated curve decides, then
+    // resumption (no key exchange happened), then the suite's own
+    // key-exchange family (every suite family in practice is
+    // classical), then unknown evidence.
+    let (kx_value, kx_fg, classification, class_fg) = if key.kx != "RESUMED" && key.kx != "UNKNOWN"
+    {
+        let class = if record::is_hybrid(&key.kx) {
+            "hybrid"
+        } else {
+            "classical"
+        };
+        (
+            key.kx.clone(),
+            kx_fg(&key.kx),
+            class.to_string(),
+            kx_fg(&key.kx),
+        )
+    } else if key.kx == "RESUMED" {
+        (
+            "not applicable (session resumption)".to_string(),
+            MUTED,
+            "resumed".to_string(),
+            MUTED,
+        )
+    } else if let Some(suite_kx) = &parts.kx {
+        (
+            "unknown".to_string(),
+            MUTED,
+            format!("classical ({suite_kx}, from suite)"),
+            AMBER,
+        )
+    } else {
+        ("unknown".to_string(), MUTED, "unknown".to_string(), MUTED)
+    };
+
+    let auth = match (&parts.auth, key.cipher == "?") {
+        (Some(Auth::Named(name)), _) => name.clone(),
+        (Some(Auth::Anonymous), _) => "none (anonymous)".to_string(),
+        (None, true) => "unknown".to_string(),
+        (None, false) => "not applicable (not carried by this suite)".to_string(),
+    };
+
+    vec![
+        ModalSection {
+            title: "Connection".to_string(),
+            rows: vec![
+                rows("Domain", domain, TEXT, false),
+                rows(
+                    "TLS version",
+                    key.tls.clone(),
+                    tls_style(&key.tls).0,
+                    tls_style(&key.tls).1,
+                ),
+                rows("Cipher suite", key.cipher.clone(), TEXT, false),
+            ],
+        },
+        ModalSection {
+            title: "Cryptography".to_string(),
+            rows: vec![
+                rows("Key exchange", kx_value, kx_fg, false),
+                rows("Classification", classification, class_fg, true),
+                rows("Symmetric cipher", parts.cipher, TEXT, false),
+                rows("Hash", parts.hash, TEXT, false),
+                rows("Authentication", auth, TEXT, false),
+            ],
+        },
+        ModalSection {
+            title: "Observations".to_string(),
+            rows: vec![
+                rows("Connections", state.conns.to_string(), TEXT, false),
+                rows("Last seen", view::format_ts(state.last_seen), TEXT, false),
+            ],
+        },
+    ]
 }
 
 fn col_header_cells() -> Vec<Cell> {
@@ -579,7 +718,7 @@ fn footer_cells() -> Vec<Cell> {
         ("↑↓", "move"),
         ("PgUp/PgDn", "page"),
         ("Home/End", "jump"),
-        ("Enter", "detail"),
+        ("Space", "detail"),
         ("f", "filter"),
         ("b", "mask"),
         ("q", "quit"),
