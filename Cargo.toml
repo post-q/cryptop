@@ -4,7 +4,7 @@ version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 license = "EUPL-1.2"
-description = "Terminal table of TLS key exchanges from Zeek's JSON ssl.log"
+description = "A top-like terminal user interface for observable cryptography"
 repository = "https://github.com/post-q/cryptop"
 
 # The lib keeps the crate name `cryptop` so sources and tests import
