@@ -1,4 +1,12 @@
 # Changelog
+## 0.2.1 - 2026-12-09
+
+### Documentation
+- Desc fix
+
+### Miscellaneous Tasks
+- Crates.io description follows the README
+
 ## 0.2.0 - 2026-12-09
 
 ### Documentation
