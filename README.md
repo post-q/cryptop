@@ -3,7 +3,8 @@
 A TOP/HTOP/BTOP like Terminal User Interface, but focusing on observable cryptography.
 
 
-<img width="1184" height="1049" alt="image" src="https://github.com/user-attachments/assets/393c01ba-fed7-4c44-9946-b2154f3d7743" />
+<img width="1184" height="914" alt="image" src="https://github.com/user-attachments/assets/83da63c3-c183-4aed-9e35-0a6e0991d7c6" />
+
 
 
 
