@@ -2,6 +2,11 @@
 
 A TOP/HTOP/BTOP like Terminal User Interface, but focusing on observable cryptography.
 
+
+<img width="1184" height="1049" alt="image" src="https://github.com/user-attachments/assets/393c01ba-fed7-4c44-9946-b2154f3d7743" />
+
+
+
 ## Prereqs
 
 You will need [`Zeek`](https://zeek.org/) for it to run.
