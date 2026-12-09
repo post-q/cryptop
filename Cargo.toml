@@ -1,5 +1,5 @@
 [package]
-name = "cryptop-tui"
+name = "cryptotop"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
@@ -8,8 +8,8 @@ description = "Terminal table of TLS key exchanges from Zeek's JSON ssl.log"
 repository = "https://github.com/post-q/cryptop"
 
 # The lib keeps the crate name `cryptop` so sources and tests import
-# `cryptop::...` unchanged; the published package is `cryptop-tui`
-# because `cryptop` is taken on crates.io.
+# `cryptop::...` unchanged; the binary is `cryptop` too. The published
+# package is `cryptotop` because `cryptop` is taken on crates.io.
 [lib]
 name = "cryptop"
 path = "src/lib.rs"

@@ -21,7 +21,7 @@ jobs:
       - name: Verify tag matches Cargo.toml's version
         id: meta
         run: |
-          version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "cryptop-tui") | .version')"
+          version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "cryptotop") | .version')"
           if [ "${GITHUB_REF_NAME#v}" != "${version}" ]; then
             echo "::error::tag ${GITHUB_REF_NAME} does not match Cargo.toml version v${version}"
             exit 1
@@ -122,7 +122,7 @@ jobs:
             dist/cryptop-*.tar.gz dist/cryptop-*.tar.gz.sha256
 
   # crates.io. Requires the CARGO_REGISTRY_TOKEN repo secret (the
-  # token must own cryptop-tui on the registry).
+  # token must own cryptotop on the registry).
   publish:
     needs: verify
     runs-on: ubuntu-latest
@@ -132,11 +132,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Publish cryptop-tui to crates.io
+      - name: Publish cryptotop to crates.io
         run: |
           for attempt in 1 2 3; do
             if cargo publish; then
-              echo "cryptop-tui published to crates.io"
+              echo "cryptotop published to crates.io"
               exit 0
             fi
             echo "::warning::publish attempt ${attempt} failed; retrying after 30s (registry lag)"

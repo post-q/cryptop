@@ -4,7 +4,7 @@ A TOP/HTOP/BTOP like Terminal User Interface, but focusing on observable cryptog
 
 ## Prereqs
 
-You will need `Zeek` for it to run.
+You will need [`Zeek`](https://zeek.org/) for it to run.
 
 Running Zeek:
 ```
