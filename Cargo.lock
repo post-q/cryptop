@@ -360,7 +360,7 @@ dependencies = [
 
 [[package]]
 name = "cryptotop"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "cc",
  "chrono",

@@ -1,4 +1,29 @@
 # Changelog
+## 0.3.0 - 2026-12-10
+
+### Documentation
+- Update README.md
+- Update readme
+- Finish the embedded-zeek rename in the sensor module doc
+
+### Features
+- Mask domains with deterministic fake names
+- Responsive detail modal, Space toggle, mouse click/double-click
+- Embedded Zeek capture via FFI behind zeek-embed
+
+### Miscellaneous Tasks
+- Vendor Zeek at 98e0626d as a git submodule
+
+### Other
+- Fetch the vendored Zeek submodule over HTTPS on runners
+- Use ccache for the vendored Zeek C++ compilation when available
+
+### Refactoring
+- Rename the feature to embedded-zeek and tidy the FFI layer
+
+### Styling
+- Cargo fmt
+
 ## 0.2.1 - 2026-12-09
 
 ### Documentation
