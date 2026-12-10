@@ -67,7 +67,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - run: sudo apt-get update && sudo apt-get install -y cmake flex bison libpcap-dev libssl-dev zlib1g-dev ninja-build ccache
+      - run: sudo apt-get update && sudo apt-get install -y cmake flex bison libfl-dev libpcap-dev libssl-dev zlib1g-dev ninja-build ccache
       - uses: Swatinem/rust-cache@v2
         with:
           key: embedded-zeek
