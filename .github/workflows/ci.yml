@@ -46,8 +46,31 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
+      - name: Fetch submodule over HTTPS (no SSH key on runners)
+        run: git config --global url."https://github.com/".insteadOf "git@github.com:"
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --all
       - run: cargo build --release
+
+  # The embedded-Zeek variant: vendor/zeek builds as a static library
+  # (cmake + flex + bison + libpcap + OpenSSL). Heavy: ~20 min.
+  test-zeek-embed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: sudo apt-get update && sudo apt-get install -y cmake flex bison libpcap-dev libssl-dev zlib1g-dev ninja-build
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: zeek-embed
+      - run: cargo clippy --features zeek-embed --all-targets -- -D warnings
+      - run: cargo test --features zeek-embed
+      - run: cargo build --release --features zeek-embed

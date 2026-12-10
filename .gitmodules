@@ -1,0 +1,4 @@
+[submodule "vendor/zeek"]
+	path = vendor/zeek
+	url = git@github.com:zeek/zeek.git
+	shallow = true
