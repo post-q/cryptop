@@ -175,7 +175,7 @@ mod tests {
     fn malformed_tail_is_ignored() {
         let mut buf = encode(false, false, 1.0, "a.b", "TLSv13", "C", "X25519");
         buf.extend_from_slice(&[MAGIC, 0x00]); // truncated record
-        let (mut raws, consumed) = decode_all(&buf);
+        let (raws, consumed) = decode_all(&buf);
         assert_eq!(raws.len(), 1);
         assert_eq!(consumed, buf.len() - 2);
     }
@@ -184,7 +184,7 @@ mod tests {
     fn bad_magic_stops_walk() {
         let mut buf = vec![0x42, 0, 0, 0];
         buf.extend_from_slice(&encode(false, false, 1.0, "a.b", "TLSv13", "C", "X25519"));
-        let (mut raws, _) = decode_all(&buf);
+        let (raws, _) = decode_all(&buf);
         assert!(raws.is_empty());
     }
 }

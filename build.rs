@@ -101,6 +101,9 @@ fn main() {
         .include(install_dir.join("include"))
         .include(install_dir.join("include/zeek/3rdparty"))
         .include(manifest.join("vendor/zeek/src"));
+    // Zeek's headers trigger hundreds of -Wunused-parameter in their
+    // virtual stubs; silence shim-TU warnings entirely (log hygiene).
+    build.flag_if_supported("-w");
     build.compile("cryptop_zeek_shim");
 
     // Link: libzeek_lib.a whole-archive (its global constructors must not

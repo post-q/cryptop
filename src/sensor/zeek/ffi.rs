@@ -72,7 +72,7 @@ pub fn dropped() -> u64 {
     unsafe { cryptop_zeek_dropped() }
 }
 
-/// Probe socket for the privilege pre-check, provided by the shim.
+// Probe socket for the privilege pre-check, provided by the shim.
 unsafe extern "C" {
     fn cryptop_probe_socket() -> c_int;
     fn cryptop_probe_close(fd: c_int) -> c_int;
