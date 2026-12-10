@@ -19,41 +19,49 @@ pub fn parse(line: &str) -> Option<Observation> {
     let object = value.as_object()?;
     let ts = object.get("ts").and_then(Value::as_f64)?;
 
-    let domain = object
-        .get("server_name")
-        .and_then(Value::as_str)
+    Some(observation_from_parts(
+        ts,
+        object.get("server_name").and_then(Value::as_str),
+        object.get("version").and_then(Value::as_str),
+        object.get("cipher").and_then(Value::as_str),
+        object.get("curve").and_then(Value::as_str),
+        object.get("resumed").and_then(Value::as_bool).unwrap_or(false),
+    ))
+}
+
+/// Builds an observation from already-extracted ssl.log fields. Shared by
+/// the JSON log parser and the zeek-embed decoder so both paths derive
+/// domain, TLS version and KX identically.
+pub fn observation_from_parts(
+    ts: f64,
+    server_name: Option<&str>,
+    version: Option<&str>,
+    cipher: Option<&str>,
+    curve: Option<&str>,
+    resumed: bool,
+) -> Observation {
+    let domain = server_name
         .map(str::to_ascii_lowercase)
         .filter(|d| !d.is_empty());
 
-    let tls = object
-        .get("version")
-        .and_then(Value::as_str)
+    let tls = version
         .map(short_version)
         .unwrap_or_else(|| "?".to_string());
 
-    let curve = object
-        .get("curve")
-        .and_then(Value::as_str)
-        .filter(|c| !c.is_empty());
-    let resumed = object
-        .get("resumed")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let curve = curve.filter(|c| !c.is_empty());
     let kx = key_exchange(curve, resumed, &tls);
 
-    let cipher = object
-        .get("cipher")
-        .and_then(Value::as_str)
+    let cipher = cipher
         .map(str::to_string)
         .unwrap_or_else(|| "?".to_string());
 
-    Some(Observation {
+    Observation {
         ts,
         domain,
         tls,
         kx,
         cipher,
-    })
+    }
 }
 
 /// `TLSv13` becomes `1.3`; other strings are shown as they are.

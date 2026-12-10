@@ -1,16 +1,25 @@
-//! Command line: `-l/--log`, `-i/--interval`, `-h/--help`.
+//! Command line: capture (default), `-l/--log`, `-c/--capture-if`,
+//! `-i/--interval`, `-h/--help`.
 
 use std::path::PathBuf;
 
 use clap::Parser;
 
-/// TLS visibility from a Zeek JSON ssl.log, aggregated by domain.
+/// TLS visibility from Zeek, aggregated by domain.
+///
+/// Without `-l`, cryptop captures live with its built-in Zeek sensor
+/// (requires the `zeek-embed` build feature and CAP_NET_RAW); with `-l` it
+/// tails a Zeek JSON ssl.log exactly as before.
 #[derive(Parser)]
 #[command(name = "cryptop", version)]
 pub struct Cli {
-    /// Zeek JSON log to read
-    #[arg(short = 'l', long = "log", default_value = "ssl.log")]
-    pub log: PathBuf,
+    /// Zeek JSON log to read instead of live capture
+    #[arg(short = 'l', long = "log")]
+    pub log: Option<PathBuf>,
+
+    /// Network interface to capture on (default: first non-loopback)
+    #[arg(short = 'c', long = "capture-if")]
+    pub capture_if: Option<String>,
 
     /// Seconds between refreshes, a whole number of 1 or more
     #[arg(short = 'i', long = "interval", default_value_t = 5, value_parser = clap::value_parser!(u64).range(1..))]

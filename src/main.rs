@@ -13,14 +13,28 @@ use cryptop::tui;
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
-    // Fail before the terminal is changed.
-    if let Err(e) = std::fs::File::open(&cli.log) {
-        eprintln!("error: cannot read {}: {}", cli.log.display(), e);
-        return ExitCode::from(1);
-    }
-
-    let mut app = App::new(cli.log.clone(), cli.interval);
-    app.poll();
+    let mut app = match &cli.log {
+        None => {
+            // Capture mode: needs the embedded Zeek sensor.
+            match build_sensor_app(&cli) {
+                Ok(app) => app,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return ExitCode::from(1);
+                }
+            }
+        }
+        Some(log) => {
+            // Fail before the terminal is changed.
+            if let Err(e) = std::fs::File::open(log) {
+                eprintln!("error: cannot read {}: {}", log.display(), e);
+                return ExitCode::from(1);
+            }
+            let mut app = App::new(log.clone(), cli.interval);
+            app.poll();
+            app
+        }
+    };
 
     // ratatui::init enters the alternate screen and raw mode and
     // installs a panic hook that restores the terminal. Mouse capture
@@ -122,6 +136,39 @@ fn main() -> ExitCode {
 
 fn width_of(term: &ratatui::DefaultTerminal) -> usize {
     term.size().map(|s| s.width as usize).unwrap_or(80)
+}
+
+/// Capture mode: validates interface + privileges, starts the embedded
+/// Zeek sensor, waits for it to reach a definite state, and hands it to
+/// the app. Without the `zeek-embed` feature this is a clean error.
+#[cfg(feature = "zeek-embed")]
+fn build_sensor_app(cli: &Cli) -> Result<App, String> {
+    use cryptop::sensor::zeek::{self, Sensor};
+
+    let interface = match &cli.capture_if {
+        Some(name) => name.clone(),
+        None => zeek::first_interface()
+            .ok_or("no non-loopback interface available for capture")?,
+    };
+    let scripts = zeek::scripts_dir();
+    let sensor = Sensor::start(&interface, None, &scripts)
+        .map_err(|e| format!("capture on {interface}: {e}"))?;
+    // Zeek's scriptland init takes a few seconds; a setup failure has
+    // surfaced by then.
+    if zeek::wait_started(&sensor, std::time::Duration::from_secs(30))
+        == zeek::STATUS_FAILED
+    {
+        let message = cryptop::sensor::zeek::ffi::error();
+        return Err(format!("capture on {interface} failed: {message}"));
+    }
+    Ok(App::with_sensor(Box::new(sensor), cli.interval))
+}
+
+#[cfg(not(feature = "zeek-embed"))]
+fn build_sensor_app(_cli: &Cli) -> Result<App, String> {
+    Err("live capture requires building with --features zeek-embed; \
+         use -l <ssl.log> instead"
+        .to_string())
 }
 
 fn map_key(key: &KeyEvent) -> Key {

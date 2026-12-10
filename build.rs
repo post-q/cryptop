@@ -1,0 +1,176 @@
+//! Build script. Without the `zeek-embed` feature it does nothing; with it,
+//! it configures and builds the vendored Zeek as a static library
+//! (`ZEEK_STANDALONE=OFF`), compiles the C++ shim against its headers, and
+//! wires up the whole-archive link (the archive carries global constructors,
+//! so every byte of it must be linked).
+
+use std::env;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn main() {
+    if env::var("CARGO_FEATURE_ZEEK_EMBED").is_err() {
+        return;
+    }
+    // Without explicit triggers cargo would rebuild only on env-var changes:
+    // shim edits and vendored CMake changes must rerun this script.
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/sensor/zeek/shim/zeek_shim.cc");
+    println!("cargo:rerun-if-changed=vendor/zeek");
+    println!("cargo:rerun-if-changed=vendor/zeek/CMakeLists.txt");
+    println!("cargo:rerun-if-changed=vendor/zeek/src/CMakeLists.txt");
+    println!("cargo:rerun-if-changed=vendor/zeek/scripts/CMakeLists.txt");
+    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    // ZEEK_SCRIPT_INSTALL_PATH bakes CMAKE_INSTALL_PREFIX/share/zeek into
+    // the install manifest as an absolute path, so the prefix must be set
+    // at configure time (cmake --install --prefix cannot redirect it).
+    let install_dir = out_dir.join("zeek-install");
+    let out = cmake::Config::new("vendor/zeek")
+        .define("CMAKE_INSTALL_PREFIX", &install_dir)
+        .define("ZEEK_STANDALONE", "OFF")
+        .define("BUILD_SHARED_LIBS", "OFF")
+        .define("BUILD_STATIC_BROKER", "ON")
+        .define("BUILD_STATIC_BINPAC", "ON")
+        .define("USE_SQLITE", "OFF") // broker bundles its own sqlite; zeek's copy duplicates its symbols
+        .define("BROKER_DISABLE_TESTS", "ON") // broker tests cannot link after libbroker.a is stripped below
+        .define("BROKER_DISABLE_DOCS", "ON") // same for its doc example executables
+        // Spicy is required: base scripts unconditionally reference
+        // spicy-only analyzer tags (Syslog_TCP, QUIC, LDAP, Redis, PostgreSQL).
+        .define("ZEEK_ENABLE_FUZZERS", "OFF")
+        .define("ENABLE_CLUSTER_BACKEND_ZEROMQ", "OFF")
+        .define("INSTALL_ZEEKCTL", "OFF")
+        .define("INSTALL_ZEEK_CLIENT", "OFF")
+        .define("CMAKE_BUILD_TYPE", "Release")
+        // The cmake crate otherwise injects a multi-token CMAKE_ASM_FLAGS,
+        // which spicy's `set(CMAKE_ASM_FLAGS ${CMAKE_ASM_FLAGS} ...)` listifies
+        // into semicolon-separated flags that make executes as shell commands.
+        .define("CMAKE_ASM_FLAGS", "")
+        .no_build_target(true)
+        .build();
+    // The cmake crate's build tree lives under OUT_DIR/build.
+    let build_dir = out.join("build");
+
+    // The static archive is named libzeek_lib.a (target name zeek_lib).
+    let libzeek = find_archive(&build_dir, "libzeek_lib.a")
+        .expect("libzeek_lib.a was not built; check the cmake build log");
+    let install_dir = out_dir.join("zeek-install");
+    let status = Command::new("cmake")
+        .arg("--install")
+        .arg(&build_dir)
+        .status()
+        .expect("failed to run cmake --install");
+
+    // Both zeek and broker statically embed sqlite (different versions, same
+    // symbols). Zeek's USE_SQLITE option cannot exclude its copy (upstream
+    // generator expression bug), so drop broker's sqlite3.c.o instead: its
+    // symbols resolve from the zeek copy (SQLite ABI is compatible across
+    // 3.x), and zeek's sqlite3.c.o is always pulled in by libzeek_lib.a.
+    let broker_archive = find_archive(&build_dir, "libbroker.a")
+        .expect("libbroker.a was not built; check the cmake build log");
+    let _ = Command::new("ar")
+        .arg("d")
+        .arg(&broker_archive)
+        .arg("sqlite3.c.o")
+        .status()
+        .expect("failed to run ar on libbroker.a");
+    if ! status.success() {
+        panic!("cmake --install failed");
+    }
+    let scripts_dir = install_dir.join("share/zeek");
+    println!("cargo:rustc-env=CRYPTOPI_ZEEK_SCRIPTS_DEFAULT={}", scripts_dir.display());
+
+    // Shim: the only C++ in the tree.
+    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let shim = manifest.join("src/sensor/zeek/shim/zeek_shim.cc");
+    let mut build = cc::Build::new();
+    build
+        .file(&shim)
+        .cpp(true)
+        .std("c++20")
+        .include(install_dir.join("include"))
+        .include(install_dir.join("include/zeek/3rdparty"))
+        .include(manifest.join("vendor/zeek/src"));
+    build.compile("cryptop_zeek_shim");
+
+    // Link: libzeek_lib.a whole-archive (its global constructors must not
+    // be discarded); everything else plain, wrapped in a resolution group
+    // for cross-archive dependencies. The paths go into linker scripts
+    // (INPUT/GROUP directives) because the argument list would exceed the
+    // exec limit. Duplicate basenames (the same third-party library built
+    // under several paths) are dropped: with duplicate strong symbols they
+    // cannot both be pulled in. So are spicy's debug/test-only runtimes:
+    // libhilti-rt-debug.a and libhilti-rt.a define the same symbols, and
+    // libdoctest*.a belongs to spicy's unit tests.
+    let mut archives: Vec<PathBuf> = Vec::new();
+    collect_archives(&build_dir, &mut archives);
+    let mut seen_names: Vec<String> = Vec::new();
+    let mut deps = String::from("GROUP(\n");
+    for archive in &archives {
+        let name = archive.file_name().unwrap().to_string_lossy().into_owned();
+        let stem = name.trim_start_matches("lib").trim_end_matches(".a").to_string();
+        if seen_names.contains(&name) || seen_names.contains(&format!("lib{stem}-debug.a"))
+            || (stem.ends_with("-debug") && seen_names.contains(&format!("lib{}.a", &stem[..stem.len() - 6])))
+            || stem.contains("doctest")
+        {
+            continue;
+        }
+        seen_names.push(name);
+        deps.push_str(&format!(" {}\n", archive.display()));
+    }
+    deps.push_str(")\n");
+    let link_script = out_dir.join("zeek-deps.ld");
+    std::fs::write(&link_script, deps).unwrap();
+    println!("cargo:rustc-link-arg=-Wl,--whole-archive,{}", libzeek.display());
+    println!("cargo:rustc-link-arg=-Wl,--no-whole-archive");
+    println!("cargo:rustc-link-arg={}", link_script.display());
+    for lib in ["pcap", "ssl", "crypto", "z", "maxminddb", "stdc++", "dl"] {
+        println!("cargo:rustc-link-lib=dylib={lib}");
+    }
+}
+
+fn find_archive(root: &Path, name: &str) -> Option<PathBuf> {
+    let mut hit = None;
+    walk(root, &mut |path| {
+        if path.file_name().map(|f| f == name).unwrap_or(false) {
+            hit = Some(path.to_path_buf());
+        }
+    });
+    hit
+}
+
+fn collect_archives(root: &Path, out: &mut Vec<PathBuf>) {
+    // Dedupe by file identity: nested subprojects can produce the same
+    // archive reachable through several (sometimes symlinked) paths.
+    let mut seen: Vec<(u64, u64)> = Vec::new();
+    walk(root, &mut |path| {
+        if let Some(name) = path.file_name().and_then(|f| f.to_str()) {
+            if name.ends_with(".a") && name != "libzeek_lib.a" {
+                if let Ok(metadata) = std::fs::metadata(path) {
+                    let id = (metadata.dev(), metadata.ino());
+                    if seen.contains(&id) {
+                        return;
+                    }
+                    seen.push(id);
+                }
+                out.push(path.to_path_buf());
+            }
+        }
+    });
+    // Deterministic order.
+    out.sort();
+}
+
+fn walk(dir: &Path, f: &mut impl FnMut(&Path)) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            walk(&path, f);
+        } else {
+            f(&path);
+        }
+    }
+}

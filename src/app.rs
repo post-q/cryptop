@@ -96,7 +96,10 @@ struct RowState {
 }
 
 pub struct App {
-    reader: LogReader,
+    reader: Option<LogReader>,
+    /// Set when the app runs an in-process zeek capture instead of a log
+    /// file; `reader` is None then.
+    sensor: Option<Box<dyn SensorSource>>,
     log_display: String,
     interval: u64,
     map: HashMap<RowKey, RowState>,
@@ -119,6 +122,17 @@ pub struct App {
     modal_max_scroll: usize,
 }
 
+/// What App polls in sensor mode. Implemented by the zeek-embed sensor;
+/// file mode uses `LogReader` directly.
+pub trait SensorSource {
+    /// Newly observed connections.
+    fn drain(&mut self) -> Vec<record::Observation>;
+    /// Status-bar notice, if any. Returns None for a healthy running sensor.
+    fn notice(&mut self) -> Option<String>;
+    /// Name shown in the status bar, e.g. `zeek eth0`.
+    fn display(&self) -> String;
+}
+
 impl App {
     pub fn new(log: PathBuf, interval: u64) -> App {
         let log_display = log
@@ -126,7 +140,8 @@ impl App {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| log.display().to_string());
         App {
-            reader: LogReader::new(log),
+            reader: Some(LogReader::new(log)),
+            sensor: None,
             log_display,
             interval,
             map: HashMap::new(),
@@ -144,40 +159,63 @@ impl App {
         }
     }
 
-    /// Read newly appended log records. Returns true when anything on
+    /// Sensor mode: the app ingests from `sensor` instead of a log file.
+    pub fn with_sensor(sensor: Box<dyn SensorSource>, interval: u64) -> App {
+        let log_display = sensor.display();
+        let mut app = App {
+            reader: None,
+            sensor: Some(sensor),
+            log_display,
+            interval,
+            map: HashMap::new(),
+            sorted: Vec::new(),
+            records: 0,
+            notice: None,
+            masked: false,
+            detail_on: false,
+            filter: Filter::All,
+            shown: Vec::new(),
+            selection: None,
+            top: 0,
+            modal_scroll: 0,
+            modal_max_scroll: 0,
+        };
+        // Seed the status line with the sensor's first notice.
+        app.notice = app.sensor.as_mut().unwrap().notice();
+        app
+    }
+
+    /// Read newly observed connections. Returns true when anything on
     /// screen changed.
     pub fn poll(&mut self) -> bool {
-        let poll = match self.reader.poll() {
-            Ok(poll) => poll,
-            Err(_) => return false,
-        };
-        let notice = poll.notice.as_ref().map(Notice::text);
+        let (lines, observations, notice);
+        if let Some(sensor) = self.sensor.as_mut() {
+            lines = Vec::new();
+            observations = sensor.drain();
+            notice = sensor.notice();
+        } else {
+            let poll = match self.reader.as_mut().unwrap().poll() {
+                Ok(poll) => poll,
+                Err(_) => return false,
+            };
+            lines = poll.lines;
+            observations = Vec::new();
+            notice = poll.notice.as_ref().map(Notice::text);
+        }
+
         let mut changed = notice != self.notice;
         self.notice = notice;
 
         let mut added = false;
-        for line in &poll.lines {
+        for line in &lines {
             if let Some(observation) = record::parse(line) {
-                self.records += 1;
                 changed = true;
-                if let Some(domain) = observation.domain {
-                    let key = RowKey {
-                        domain,
-                        tls: observation.tls,
-                        kx: observation.kx,
-                        cipher: observation.cipher,
-                    };
-                    let state = self.map.entry(key).or_insert(RowState {
-                        conns: 0,
-                        last_seen: observation.ts,
-                    });
-                    state.conns += 1;
-                    if observation.ts > state.last_seen {
-                        state.last_seen = observation.ts;
-                    }
-                    added = true;
-                }
+                added |= self.ingest(observation);
             }
+        }
+        for observation in observations {
+            changed = true;
+            added |= self.ingest(observation);
         }
 
         if added {
@@ -185,6 +223,30 @@ impl App {
         }
         self.normalize_selection();
         changed
+    }
+
+    /// Aggregates one observation into the map. Returns true when a row
+    /// was added.
+    fn ingest(&mut self, observation: record::Observation) -> bool {
+        self.records += 1;
+        let Some(domain) = observation.domain else {
+            return false;
+        };
+        let key = RowKey {
+            domain,
+            tls: observation.tls,
+            kx: observation.kx,
+            cipher: observation.cipher,
+        };
+        let state = self.map.entry(key).or_insert(RowState {
+            conns: 0,
+            last_seen: observation.ts,
+        });
+        state.conns += 1;
+        if observation.ts > state.last_seen {
+            state.last_seen = observation.ts;
+        }
+        true
     }
 
     /// LAST SEEN newest first, then CONNS highest first, then the key
