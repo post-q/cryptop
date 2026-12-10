@@ -1,11 +1,11 @@
 # cryptop
 
-A TOP/HTOP/BTOP like Terminal User Interface, but focusing on observable cryptography.
+A TOP/HTOP/BTOP like Terminal User Interface (TUI), but focusing on observable cryptography.
+
+Powered by Zeek, Cryptop passively monitors and visualizes cryptographic activity from network traffic.
 
 
 <img width="1184" height="914" alt="image" src="https://github.com/user-attachments/assets/83da63c3-c183-4aed-9e35-0a6e0991d7c6" />
-
-
 
 
 ## Prereqs

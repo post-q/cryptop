@@ -4,7 +4,7 @@ version = "0.2.1"
 edition = "2024"
 rust-version = "1.85"
 license = "EUPL-1.2"
-description = "A TOP/HTOP/BTOP-like terminal user interface for observable cryptography"
+description = "Cryptop is a top/htop/btop-inspired TUI for passive network cryptographic observability."
 repository = "https://github.com/post-q/cryptop"
 
 # The lib keeps the crate name `cryptop` so sources and tests import
