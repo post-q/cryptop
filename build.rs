@@ -74,11 +74,14 @@ fn main() {
         .arg("sqlite3.c.o")
         .status()
         .expect("failed to run ar on libbroker.a");
-    if ! status.success() {
+    if !status.success() {
         panic!("cmake --install failed");
     }
     let scripts_dir = install_dir.join("share/zeek");
-    println!("cargo:rustc-env=CRYPTOPI_ZEEK_SCRIPTS_DEFAULT={}", scripts_dir.display());
+    println!(
+        "cargo:rustc-env=CRYPTOPI_ZEEK_SCRIPTS_DEFAULT={}",
+        scripts_dir.display()
+    );
 
     // Shim: the only C++ in the tree.
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
@@ -108,9 +111,14 @@ fn main() {
     let mut deps = String::from("GROUP(\n");
     for archive in &archives {
         let name = archive.file_name().unwrap().to_string_lossy().into_owned();
-        let stem = name.trim_start_matches("lib").trim_end_matches(".a").to_string();
-        if seen_names.contains(&name) || seen_names.contains(&format!("lib{stem}-debug.a"))
-            || (stem.ends_with("-debug") && seen_names.contains(&format!("lib{}.a", &stem[..stem.len() - 6])))
+        let stem = name
+            .trim_start_matches("lib")
+            .trim_end_matches(".a")
+            .to_string();
+        if seen_names.contains(&name)
+            || seen_names.contains(&format!("lib{stem}-debug.a"))
+            || (stem.ends_with("-debug")
+                && seen_names.contains(&format!("lib{}.a", &stem[..stem.len() - 6])))
             || stem.contains("doctest")
         {
             continue;
@@ -121,7 +129,10 @@ fn main() {
     deps.push_str(")\n");
     let link_script = out_dir.join("zeek-deps.ld");
     std::fs::write(&link_script, deps).unwrap();
-    println!("cargo:rustc-link-arg=-Wl,--whole-archive,{}", libzeek.display());
+    println!(
+        "cargo:rustc-link-arg=-Wl,--whole-archive,{}",
+        libzeek.display()
+    );
     println!("cargo:rustc-link-arg=-Wl,--no-whole-archive");
     println!("cargo:rustc-link-arg={}", link_script.display());
     for lib in ["pcap", "ssl", "crypto", "z", "maxminddb", "stdc++", "dl"] {

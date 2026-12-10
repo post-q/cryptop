@@ -1,8 +1,8 @@
 //! Decoding of the shim's serialized ssl.log records into observations.
 //! The layout is defined in shim/zeek_shim.cc (v1, little-endian).
 
-use crate::record::Observation;
 use crate::record;
+use crate::record::Observation;
 
 pub const MAGIC: u8 = 0xC1;
 
@@ -104,7 +104,10 @@ mod tests {
         cipher: &str,
         curve: &str,
     ) -> Vec<u8> {
-        let mut out = vec![MAGIC, FLAG_RESUMED * resumed as u8 + FLAG_ESTABLISHED * established as u8];
+        let mut out = vec![
+            MAGIC,
+            FLAG_RESUMED * resumed as u8 + FLAG_ESTABLISHED * established as u8,
+        ];
         out.extend_from_slice(&ts.to_le_bytes());
         for text in [server_name, version, cipher, curve] {
             out.extend_from_slice(&(text.len() as u16).to_le_bytes());
@@ -115,7 +118,15 @@ mod tests {
 
     #[test]
     fn decodes_hybrid_record() {
-        let buf = encode(true, true, 1_700_000_000.5, "mail.example.com", "TLSv13", "TLS_AES_128_GCM_SHA256", "X25519MLKEM768");
+        let buf = encode(
+            true,
+            true,
+            1_700_000_000.5,
+            "mail.example.com",
+            "TLSv13",
+            "TLS_AES_128_GCM_SHA256",
+            "X25519MLKEM768",
+        );
         let (mut raws, consumed) = decode_all(&buf);
         assert_eq!(consumed, buf.len());
         assert_eq!(raws.len(), 1);
@@ -128,7 +139,15 @@ mod tests {
 
     #[test]
     fn empty_server_name_means_no_domain() {
-        let buf = encode(false, true, 1.0, "", "TLSv12", "TLS_RSA_WITH_AES_256_GCM_SHA384", "");
+        let buf = encode(
+            false,
+            true,
+            1.0,
+            "",
+            "TLSv12",
+            "TLS_RSA_WITH_AES_256_GCM_SHA384",
+            "",
+        );
         let (mut raws, _) = decode_all(&buf);
         let obs = into_observation(raws.remove(0));
         assert_eq!(obs.domain, None);
@@ -138,7 +157,15 @@ mod tests {
 
     #[test]
     fn empty_curve_with_resume_is_resumed_kx() {
-        let buf = encode(true, false, 2.0, "a.b", "TLSv12", "TLS_RSA_WITH_AES_256_GCM_SHA384", "");
+        let buf = encode(
+            true,
+            false,
+            2.0,
+            "a.b",
+            "TLSv12",
+            "TLS_RSA_WITH_AES_256_GCM_SHA384",
+            "",
+        );
         let (mut raws, _) = decode_all(&buf);
         let obs = into_observation(raws.remove(0));
         assert_eq!(obs.kx, "RESUMED");

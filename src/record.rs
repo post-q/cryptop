@@ -25,7 +25,10 @@ pub fn parse(line: &str) -> Option<Observation> {
         object.get("version").and_then(Value::as_str),
         object.get("cipher").and_then(Value::as_str),
         object.get("curve").and_then(Value::as_str),
-        object.get("resumed").and_then(Value::as_bool).unwrap_or(false),
+        object
+            .get("resumed")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     ))
 }
 

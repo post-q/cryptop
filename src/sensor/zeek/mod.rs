@@ -37,7 +37,11 @@ impl Sensor {
     /// `interface` must exist (checked here, not by Zeek, so a bad name is
     /// a clean error rather than a Zeek FatalError); CAP_NET_RAW is
     /// checked by actually attempting an AF_PACKET socket.
-    pub fn start(interface: &str, bpf_filter: Option<&str>, scripts_dir: &Path) -> io::Result<Self> {
+    pub fn start(
+        interface: &str,
+        bpf_filter: Option<&str>,
+        scripts_dir: &Path,
+    ) -> io::Result<Self> {
         check_interface(interface)?;
         check_capture_privilege()?;
         let scripts_dir = scripts_dir.to_path_buf();
@@ -122,7 +126,7 @@ fn check_interface(interface: &str) -> io::Result<()> {
         ));
     }
     let path = PathBuf::from(format!("/sys/class/net/{interface}"));
-    if ! path.exists() {
+    if !path.exists() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             format!("no such network interface: {interface}"),
@@ -191,7 +195,7 @@ mod tests {
         // Any workstation has at least one non-loopback interface; a
         // container may not, so only assert a sane shape.
         if let Some(name) = first {
-            assert!(! name.is_empty());
+            assert!(!name.is_empty());
             assert_ne!(name, "lo");
         }
     }

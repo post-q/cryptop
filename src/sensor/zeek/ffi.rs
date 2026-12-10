@@ -69,7 +69,11 @@ pub fn status() -> i32 {
 pub fn error() -> String {
     let mut buf = vec![0 as c_char; ERROR_BUF];
     unsafe { cryptop_zeek_error(buf.as_mut_ptr(), ERROR_BUF as c_int) };
-    let bytes: Vec<u8> = buf.iter().take_while(|&&b| b != 0).map(|&b| b as u8).collect();
+    let bytes: Vec<u8> = buf
+        .iter()
+        .take_while(|&&b| b != 0)
+        .map(|&b| b as u8)
+        .collect();
     String::from_utf8_lossy(&bytes).into_owned()
 }
 

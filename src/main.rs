@@ -147,17 +147,14 @@ fn build_sensor_app(cli: &Cli) -> Result<App, String> {
 
     let interface = match &cli.capture_if {
         Some(name) => name.clone(),
-        None => zeek::first_interface()
-            .ok_or("no non-loopback interface available for capture")?,
+        None => zeek::first_interface().ok_or("no non-loopback interface available for capture")?,
     };
     let scripts = zeek::scripts_dir();
     let sensor = Sensor::start(&interface, None, &scripts)
         .map_err(|e| format!("capture on {interface}: {e}"))?;
     // Zeek's scriptland init takes a few seconds; a setup failure has
     // surfaced by then.
-    if zeek::wait_started(&sensor, std::time::Duration::from_secs(30))
-        == zeek::STATUS_FAILED
-    {
+    if zeek::wait_started(&sensor, std::time::Duration::from_secs(30)) == zeek::STATUS_FAILED {
         let message = cryptop::sensor::zeek::ffi::error();
         return Err(format!("capture on {interface} failed: {message}"));
     }
@@ -166,9 +163,11 @@ fn build_sensor_app(cli: &Cli) -> Result<App, String> {
 
 #[cfg(not(feature = "zeek-embed"))]
 fn build_sensor_app(_cli: &Cli) -> Result<App, String> {
-    Err("live capture requires building with --features zeek-embed; \
+    Err(
+        "live capture requires building with --features zeek-embed; \
          use -l <ssl.log> instead"
-        .to_string())
+            .to_string(),
+    )
 }
 
 fn map_key(key: &KeyEvent) -> Key {
