@@ -1,4 +1,9 @@
 # Changelog
+## Unreleased
+
+### Other
+- Install libfl-dev for spicy's FlexLexer.h
+
 ## 0.3.0 - 2026-12-10
 
 ### Documentation
@@ -13,6 +18,7 @@
 
 ### Miscellaneous Tasks
 - Vendor Zeek at 98e0626d as a git submodule
+- Release cryptotop version 0.3.0
 
 ### Other
 - Fetch the vendored Zeek submodule over HTTPS on runners
