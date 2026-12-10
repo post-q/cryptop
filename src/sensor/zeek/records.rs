@@ -16,12 +16,12 @@ pub const MIN_LEN: usize = 17;
 #[derive(Debug, PartialEq)]
 pub struct Raw {
     pub resumed: bool,
-    pub established: bool,
-    pub ts: f64,
+    established: bool,
+    ts: f64,
     server_name: String,
     version: String,
-    pub cipher: String,
-    pub curve: String,
+    cipher: String,
+    curve: String,
 }
 
 /// Walks a drain buffer of back-to-back records, decoding as many as are

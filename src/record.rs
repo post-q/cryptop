@@ -33,7 +33,7 @@ pub fn parse(line: &str) -> Option<Observation> {
 }
 
 /// Builds an observation from already-extracted ssl.log fields. Shared by
-/// the JSON log parser and the zeek-embed decoder so both paths derive
+/// the JSON log parser and the embedded-zeek decoder so both paths derive
 /// domain, TLS version and KX identically.
 pub fn observation_from_parts(
     ts: f64,

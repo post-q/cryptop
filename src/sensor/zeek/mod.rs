@@ -1,4 +1,4 @@
-//! In-process Zeek capture sensor, behind the `zeek-embed` feature.
+//! In-process Zeek capture sensor, behind the `embedded-zeek` feature.
 //!
 //! One sensor per process: Zeek's globals do not survive `cleanup`, so a
 //! restart means restarting cryptop. Spawning the zeek thread, draining
@@ -24,7 +24,8 @@ pub const STATUS_STOPPED: i32 = 3;
 /// How often the drain loop runs while the sensor is starting up.
 const START_POLL: Duration = Duration::from_millis(50);
 
-/// A started zeek sensor. Dropping it stops the zeek thread and joins it.
+/// A started zeek sensor. Dropping it signals the zeek thread to stop; the
+/// shim's own thread wrapper joins it before teardown returns.
 pub struct Sensor {
     interface: String,
     /// Drain buffer sized for many records per call; oversized single

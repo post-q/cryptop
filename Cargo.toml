@@ -25,7 +25,7 @@ path = "src/main.rs"
 default = []
 # In-process Zeek capture: builds vendor/zeek as a static library and links
 # the FFI shim. Heavy build (cmake, flex, bison, libpcap, OpenSSL).
-zeek-embed = []
+embedded-zeek = []
 
 [dependencies]
 ratatui = "0.30"

@@ -122,7 +122,7 @@ pub struct App {
     modal_max_scroll: usize,
 }
 
-/// What App polls in sensor mode. Implemented by the zeek-embed sensor;
+/// What App polls in sensor mode. Implemented by the embedded-zeek sensor;
 /// file mode uses `LogReader` directly.
 pub trait SensorSource {
     /// Newly observed connections.

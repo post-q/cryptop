@@ -8,7 +8,7 @@ use clap::Parser;
 /// TLS visibility from Zeek, aggregated by domain.
 ///
 /// Without `-l`, cryptop captures live with its built-in Zeek sensor
-/// (requires the `zeek-embed` build feature and CAP_NET_RAW); with `-l` it
+/// (requires the `embedded-zeek` build feature and CAP_NET_RAW); with `-l` it
 /// tails a Zeek JSON ssl.log exactly as before.
 #[derive(Parser)]
 #[command(name = "cryptop", version)]

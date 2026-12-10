@@ -1,4 +1,4 @@
-//! Build script. Without the `zeek-embed` feature it does nothing; with it,
+//! Build script. Without the `embedded-zeek` feature it does nothing; with it,
 //! it configures and builds the vendored Zeek as a static library
 //! (`ZEEK_STANDALONE=OFF`), compiles the C++ shim against its headers, and
 //! wires up the whole-archive link (the archive carries global constructors,
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
-    if env::var("CARGO_FEATURE_ZEEK_EMBED").is_err() {
+    if env::var("CARGO_FEATURE_EMBEDDED_ZEEK").is_err() {
         return;
     }
     // Without explicit triggers cargo would rebuild only on env-var changes:

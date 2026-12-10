@@ -140,8 +140,8 @@ fn width_of(term: &ratatui::DefaultTerminal) -> usize {
 
 /// Capture mode: validates interface + privileges, starts the embedded
 /// Zeek sensor, waits for it to reach a definite state, and hands it to
-/// the app. Without the `zeek-embed` feature this is a clean error.
-#[cfg(feature = "zeek-embed")]
+/// the app. Without the `embedded-zeek` feature this is a clean error.
+#[cfg(feature = "embedded-zeek")]
 fn build_sensor_app(cli: &Cli) -> Result<App, String> {
     use cryptop::sensor::zeek::{self, Sensor};
 
@@ -161,10 +161,10 @@ fn build_sensor_app(cli: &Cli) -> Result<App, String> {
     Ok(App::with_sensor(Box::new(sensor), cli.interval))
 }
 
-#[cfg(not(feature = "zeek-embed"))]
+#[cfg(not(feature = "embedded-zeek"))]
 fn build_sensor_app(_cli: &Cli) -> Result<App, String> {
     Err(
-        "live capture requires building with --features zeek-embed; \
+        "live capture requires building with --features embedded-zeek; \
          use -l <ssl.log> instead"
             .to_string(),
     )

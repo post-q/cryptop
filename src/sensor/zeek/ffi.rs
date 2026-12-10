@@ -1,5 +1,6 @@
 //! Raw FFI to the C++ shim. See shim/zeek_shim.cc for the ABI contract.
 
+use std::ffi::CString;
 use std::os::raw::{c_char, c_int};
 use std::path::Path;
 
@@ -25,30 +26,20 @@ pub const ERROR_BUF: usize = 512;
 /// Starts the sensor thread. `rc != 0` means it was rejected outright
 /// (null config, or a second start: Zeek globals do not survive cleanup).
 pub fn start(interface: &str, bpf_filter: Option<&str>, scripts_dir: &Path) -> i32 {
-    let iface_buf = c_buf(interface, 256);
-    let scripts_buf = c_buf(&scripts_dir.to_string_lossy(), 4096);
-    let (bpf_ptr, bpf_buf) = match bpf_filter {
-        Some(bpf) => {
-            let buf = c_buf(bpf, 1024);
-            (buf.as_ptr() as *const c_char, buf)
-        }
-        None => (std::ptr::null(), Vec::new()),
-    };
+    let iface_buf = CString::new(interface).expect("no interior NUL");
+    let scripts_buf =
+        CString::new(scripts_dir.to_string_lossy().as_ref()).expect("no interior NUL");
+    let bpf_buf = bpf_filter.map(|bpf| CString::new(bpf).expect("no interior NUL"));
+    let bpf_ptr = bpf_buf
+        .as_ref()
+        .map_or(std::ptr::null(), |buf| buf.as_ptr());
     let cfg = CryptopZeekConfig {
-        interface: iface_buf.as_ptr() as *const c_char,
+        interface: iface_buf.as_ptr(),
         bpf_filter: bpf_ptr,
-        scripts_dir: scripts_buf.as_ptr() as *const c_char,
+        scripts_dir: scripts_buf.as_ptr(),
     };
-    // The C buffers must outlive the call; `_` keeps them alive.
+    // The C strings must outlive the call; the bindings above keep them.
     unsafe { cryptop_zeek_start(&cfg) }
-}
-
-/// Copies bytes into a NUL-terminated heap buffer for the C side.
-fn c_buf(value: &str, max: usize) -> Vec<u8> {
-    let mut buf = Vec::with_capacity(max);
-    buf.extend_from_slice(value.as_bytes());
-    buf.push(0);
-    buf
 }
 
 /// Drains queued records into `buf`; returns how many bytes were copied.
