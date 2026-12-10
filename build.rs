@@ -26,7 +26,14 @@ fn main() {
     // the install manifest as an absolute path, so the prefix must be set
     // at configure time (cmake --install --prefix cannot redirect it).
     let install_dir = out_dir.join("zeek-install");
-    let out = cmake::Config::new("vendor/zeek")
+    let mut cfg = cmake::Config::new("vendor/zeek");
+    // ccache shortens the (rare but huge) full C++ rebuilds and the repeated
+    // single-TU shim rebuilds; it is optional.
+    if which("ccache").is_some() {
+        cfg.define("CMAKE_CXX_COMPILER_LAUNCHER", "ccache")
+            .define("CMAKE_C_COMPILER_LAUNCHER", "ccache");
+    }
+    let out = cfg
         .define("CMAKE_INSTALL_PREFIX", &install_dir)
         .define("ZEEK_STANDALONE", "OFF")
         .define("BUILD_SHARED_LIBS", "OFF")
@@ -138,6 +145,13 @@ fn main() {
     for lib in ["pcap", "ssl", "crypto", "z", "maxminddb", "stdc++", "dl"] {
         println!("cargo:rustc-link-lib=dylib={lib}");
     }
+}
+
+/// Returns the full path of an executable in PATH, or None.
+fn which(exe: &str) -> Option<PathBuf> {
+    env::split_paths(&env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join(exe))
+        .find(|p| p.is_file())
 }
 
 fn find_archive(root: &Path, name: &str) -> Option<PathBuf> {
