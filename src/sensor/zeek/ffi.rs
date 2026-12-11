@@ -78,8 +78,8 @@ unsafe extern "C" {
     fn cryptop_probe_close(fd: c_int) -> c_int;
 }
 
-/// Tries to open an AF_PACKET raw socket; Err on failure (typically
-/// missing CAP_NET_RAW).
+/// Opens a raw capture device (AF_PACKET socket on Linux, BPF device on
+/// macOS); Err on failure (typically missing capture privileges).
 pub fn probe_capture_privilege() -> Result<(), String> {
     let fd = unsafe { cryptop_probe_socket() };
     if fd < 0 {

@@ -23,6 +23,7 @@
 #include <atomic>
 #include <climits>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <mutex>
@@ -31,9 +32,14 @@
 #include <thread>
 #include <vector>
 
-#include <net/ethernet.h> // ETH_P_ALL
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#else
+#include <net/ethernet.h> // ETH_P_ALL
+#endif
 
 #include "zeek/DNS_Mgr.h"
 #include "zeek/RunState.h"
@@ -365,14 +371,29 @@ void thread_main(const std::string& iface, const std::optional<std::string>& bpf
     // Zeek resolves argv[0] (via PATH) to find its own installation; a bare
     // name fails whenever the binary is not on PATH.
     std::array<char, PATH_MAX> exe_buf{};
+    std::string arg0 = "cryptop";
+#ifdef __APPLE__
+    uint32_t len = sizeof exe_buf;
+    if (_NSGetExecutablePath(exe_buf.data(), &len) == 0)
+        arg0 = exe_buf.data();
+#else
     ssize_t len = readlink("/proc/self/exe", exe_buf.data(), exe_buf.size() - 1);
-    std::string arg0 = len > 0 ? std::string(exe_buf.data(), len) : "cryptop";
+    if (len > 0)
+        arg0.assign(exe_buf.data(), len);
+#endif
     char* argv[2] = {arg0.data(), nullptr};
 
     zeek::Options options;
-    // Diagnostics default to the plain libpcap source to compare against
-    // the af_packet source, which only sees outgoing traffic here.
-    options.interface = getenv("CRYPTOPI_DEBUG") ? iface : "af_packet::" + iface;
+    // AF_PACKET is zeek's Linux packet source; other platforms use the
+    // libpcap source (macOS: BPF behind it). Diagnostics default to the
+    // plain libpcap source to compare against af_packet.
+    options.interface = getenv("CRYPTOPI_DEBUG")
+        ? iface
+#if defined(__linux__)
+        : "af_packet::" + iface;
+#else
+        : iface;
+#endif
     if (bpf_filter)
         options.pcap_filter = bpf_filter;
     options.scripts_to_load = {"local.zeek"};
@@ -462,12 +483,28 @@ uint64_t cryptop_zeek_dropped(void) {
     return cryptop::globals().queue.dropped.load(std::memory_order_relaxed);
 }
 
-// Privilege probe: AF_PACKET raw socket, closed immediately. Called from
-// Rust before start() so a missing CAP_NET_RAW is a clean error instead of
-// Zeek's process-exiting FatalError inside the sensor thread.
+// Privilege probe: open a raw capture device, closed immediately. Called
+// from Rust before start() so a missing capability is a clean error instead
+// of Zeek's process-exiting FatalError inside the sensor thread.
 int32_t cryptop_probe_socket(void) {
+#if defined(__linux__)
+    // AF_PACKET raw socket; a missing CAP_NET_RAW shows up as EPERM.
     int fd = ::socket(AF_PACKET, SOCK_RAW, ::htons(ETH_P_ALL));
     return fd;
+#elif defined(__APPLE__)
+    // BPF devices back libpcap on macOS; opening one needs root or access
+    // to /dev/bpf* (Dev Tools Security membership).
+    for (int i = 0; i < 32; ++i) {
+        char dev[16];
+        std::snprintf(dev, sizeof dev, "/dev/bpf%d", i);
+        int fd = ::open(dev, O_RDWR);
+        if (fd >= 0)
+            return fd;
+    }
+    return -1;
+#else
+    return -1;
+#endif
 }
 
 int32_t cryptop_probe_close(int32_t fd) {

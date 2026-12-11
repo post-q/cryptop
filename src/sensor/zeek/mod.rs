@@ -36,8 +36,9 @@ pub struct Sensor {
 impl Sensor {
     /// Validates the capture configuration and spawns the zeek thread.
     /// `interface` must exist (checked here, not by Zeek, so a bad name is
-    /// a clean error rather than a Zeek FatalError); CAP_NET_RAW is
-    /// checked by actually attempting an AF_PACKET socket.
+    /// a clean error rather than a Zeek FatalError); capture privileges are
+    /// checked by actually opening a raw capture device (AF_PACKET on
+    /// Linux, BPF on macOS).
     pub fn start(
         interface: &str,
         bpf_filter: Option<&str>,
