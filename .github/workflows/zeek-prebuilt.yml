@@ -1,0 +1,69 @@
+name: zeek-prebuilt
+
+# Pipeline A (specs/prebuilt-zeek-ci.md): build the vendored Zeek static
+# library once per pinned submodule commit and publish the bundle as an
+# image on GHCR, so application CI never rebuilds Zeek from source.
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: zeek-prebuilt-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Zeek build dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake flex bison libfl-dev libpcap-dev libssl-dev zlib1g-dev ninja-build ccache libmaxminddb-dev
+      # Same build.rs invocation, same cmake flags, same ccache key family as
+      # the source-build fallback in ci.yml, so a warm cache cross-feeds.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-embedded-zeek-${{ github.sha }}
+          restore-keys: ccache-embedded-zeek-
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: embedded-zeek-bundle
+      - name: Build Zeek static library via build.rs
+        run: cargo build --features embedded-zeek --lib
+      - name: Stage bundle
+        run: |
+          out="$(dirname "$(find target/debug/build -name zeek-deps.ld -path '*cryptotop*' | head -1)")"
+          test -n "$out"
+          mkdir -p bundle/build
+          # Only the static archives matter; rsync keeps their build-tree
+          # relative layout and hardlink identities for the archive dedup.
+          rsync -aH --include='*/' --include='*.a' --exclude='*' "$out/build/" bundle/build/
+          cp -r "$out/zeek-install" bundle/
+          du -sh bundle
+      - name: Compute image name and tag
+        id: meta
+        run: |
+          echo "repo=ghcr.io/${GITHUB_REPOSITORY,,}/cryptop-zeek" >> "$GITHUB_OUTPUT"
+          echo "tag=$(git -C vendor/zeek rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: .github/zeek-bundle.Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.repo }}:${{ steps.meta.outputs.tag }}
+          provenance: false
