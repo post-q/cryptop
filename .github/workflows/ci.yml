@@ -68,6 +68,13 @@ jobs:
         with:
           components: clippy
       - run: sudo apt-get update && sudo apt-get install -y cmake flex bison libfl-dev libpcap-dev libssl-dev zlib1g-dev ninja-build ccache libmaxminddb-dev
+      # Persist the C++ object cache across runs: the vendored zeek tree
+      # rarely changes, so the ~20 min static build drops to minutes.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-embedded-zeek-${{ github.sha }}
+          restore-keys: ccache-embedded-zeek-
       - uses: Swatinem/rust-cache@v2
         with:
           key: embedded-zeek
