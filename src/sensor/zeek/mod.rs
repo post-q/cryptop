@@ -75,7 +75,22 @@ impl Sensor {
             if n == 0 {
                 break;
             }
-            let (raws, _consumed) = records::decode_all(&self.drain_buf[..n]);
+            let (raws, consumed) = records::decode_all(&self.drain_buf[..n]);
+            if std::env::var_os("CRYPTOPI_TRACE").is_some() {
+                let heads: Vec<String> = raws
+                    .iter()
+                    .take(4)
+                    .map(|raw| match raw {
+                        records::Raw::Ssh { host, kex, .. } => {
+                            format!("ssh host={host:?} kex={kex:?}")
+                        }
+                        records::Raw::Ssl { server_name, .. } => {
+                            format!("ssl sni={server_name:?}")
+                        }
+                    })
+                    .collect();
+                eprintln!("[dbg-rs] n={n} raws={} consumed={consumed} {heads:?}", raws.len());
+            }
             drained.extend(raws.into_iter().map(records::into_observation));
             if n < self.drain_buf.len() {
                 break;

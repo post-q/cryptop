@@ -28,23 +28,45 @@ openssl s_server -accept 4434 -www -quiet -tls1_2 -cert /out/server.pem -key /ou
 sleep 1
 
 # cryptop under a pty; timeout ends it (its panic hook restores the tty).
-# Debug mode: default iface source (needed for lo) + on-disk logs + hook traces.
+# timeout --foreground: without it timeout moves itself (and cryptop) into a
+# background process group, and cryptop's tcsetattr in terminal init raises
+# SIGTTOU and group-stops it before a single frame is drawn.
+# Debug mode: default iface source (needed for lo) + on-disk logs.
+# CRYPTOPI_TRACE (hook traces on stderr) garbles the captured pty; set it
+# manually per run when debugging records, not in the default rig.
 CRYPTOPI_DEBUG=1
 export CRYPTOPI_DEBUG
-timeout 16 script -qec "cryptop -c lo" /out/raw.txt >/dev/null 2>&1 &
-CRYPTOP_PID=$!
+# script sizes its pty from the controlling tty; a docker -t tty has no
+# winsize when the host side is piped, so set one. script must run in
+# the foreground: a backgrounded script gets a 0x0 pty, which makes
+# ratatui render a 0x0 frame (no output at all). The traffic generator
+# is backgrounded instead.
+stty rows 40 cols 140 2>/dev/null || true
+(
+  # Zeek's scriptland init takes ~15 s cold; burst after it and again.
+  sleep 18
+  i=0
+  while [ "$i" -lt 5 ]; do
+    curl -sk -m 3 https://127.0.0.1:4433/ -o /dev/null
+    curl -sk -m 3 --tlsv1.2 https://127.0.0.1:4434/ -o /dev/null
+    sshpass -p '' ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+      root@127.0.0.1 true >/dev/null 2>&1
+    i=$((i + 1))
+    sleep 0.4
+  done
+  sleep 6
+  i=0
+  while [ "$i" -lt 3 ]; do
+    curl -sk -m 3 https://127.0.0.1:4433/ -o /dev/null
+    sshpass -p '' ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+      root@127.0.0.1 true >/dev/null 2>&1
+    i=$((i + 1))
+    sleep 0.4
+  done
+) &
+TRAFFIC_PID=$!
 
-sleep 2
-i=0
-while [ "$i" -lt 5 ]; do
-  curl -sk -m 3 https://127.0.0.1:4433/ -o /dev/null
-  curl -sk -m 3 --tlsv1.2 https://127.0.0.1:4434/ -o /dev/null
-  sshpass -p '' ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-    root@127.0.0.1 true >/dev/null 2>&1
-  i=$((i + 1))
-  sleep 0.4
-done
-
-wait "$CRYPTOP_PID"
+script -qec "timeout --foreground 90 cryptop -c lo 2>/out/trace.txt" /out/raw.txt >/dev/null 2>&1
+wait "$TRAFFIC_PID"
 # Strip ANSI escape sequences for greppable inspection.
 sed -E 's/\x1b\[[0-9;?]*[a-zA-Z]//g' /out/raw.txt > /out/captured.txt
