@@ -33,6 +33,19 @@ fn main() {
         cfg.define("CMAKE_CXX_COMPILER_LAUNCHER", "ccache")
             .define("CMAKE_C_COMPILER_LAUNCHER", "ccache");
     }
+    // Explicit -j for the C++ build: cargo's jobserver is unavailable
+    // inside the build script (gmake logs "jobserver unavailable: using
+    // -j1"), so the whole tree would otherwise compile single-core. The
+    // cmake crate's -j comes from NUM_JOBS; there is no builder API.
+    // Single-threaded build script: setting an env var here races nothing.
+    unsafe {
+        std::env::set_var(
+            "NUM_JOBS",
+            std::thread::available_parallelism()
+                .map_or(1, std::num::NonZeroUsize::get)
+                .to_string(),
+        );
+    }
     let out = cfg
         .define("CMAKE_INSTALL_PREFIX", &install_dir)
         .define("ZEEK_STANDALONE", "OFF")
@@ -42,6 +55,8 @@ fn main() {
         .define("USE_SQLITE", "OFF") // broker bundles its own sqlite; zeek's copy duplicates its symbols
         .define("BROKER_DISABLE_TESTS", "ON") // broker tests cannot link after libbroker.a is stripped below
         .define("BROKER_DISABLE_DOCS", "ON") // same for its doc example executables
+        // No pybind11 compile: zeekctl and zeek-client are not installed.
+        .define("DISABLE_PYTHON_BINDINGS", "ON")
         // Spicy is required: base scripts unconditionally reference
         // spicy-only analyzer tags (Syslog_TCP, QUIC, LDAP, Redis, PostgreSQL).
         .define("ZEEK_ENABLE_FUZZERS", "OFF")
@@ -54,6 +69,10 @@ fn main() {
         // into semicolon-separated flags that make executes as shell commands.
         .define("CMAKE_ASM_FLAGS", "")
         .no_build_target(true)
+        // Explicit -j: cargo's jobserver is unavailable inside the build
+        // script (gmake logs "jobserver unavailable: using -j1"), so the
+        // whole C++ tree would otherwise compile single-core. The cmake
+        // crate's -j comes from NUM_JOBS (there is no builder API).
         .build();
     // The cmake crate's build tree lives under OUT_DIR/build.
     let build_dir = out.join("build");
