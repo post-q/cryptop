@@ -1,8 +1,33 @@
 # Changelog
-## Unreleased
+## 0.4.0 - 2026-12-11
+
+### Bug Fixes
+- Install libmaxminddb-dev for the embedded-zeek link
+- Re-arm SIGTERM/SIGINT handlers after zeek setup
+- Parallelize embedded-zeek cmake and drop pybind11
+
+### Features
+- Aggregate ssh.log key exchanges alongside ssl
+
+### Miscellaneous Tasks
+- Route hook traces to a file outside the captured pty
 
 ### Other
 - Install libfl-dev for spicy's FlexLexer.h
+- Persist ccache across embedded-zeek builds
+- Build a prebuilt Zeek bundle image once per submodule sha
+- Link embedded zeek from the prebuilt bundle with source fallback
+- Trigger the bundle build autonomously on master pushes
+- Build the zeek bundle image in docker with shared cmake flags
+- Lean bundle image final stage and cached apt layer
+- Publish the zeek bundle as cryptop/deps/zeek
+
+### Styling
+- Satisfy clippy -D warnings in test targets
+- Reformat committed sources with rustfmt
+
+### Testing
+- Add docker smoke rig for embedded capture
 
 ## 0.3.0 - 2026-12-10
 
