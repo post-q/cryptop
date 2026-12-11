@@ -1,6 +1,7 @@
 //! cryptop: a terminal table of TLS key exchanges from a Zeek JSON ssl.log.
 
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use clap::Parser;
@@ -9,6 +10,15 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use cryptop::app::{App, Key};
 use cryptop::cli::Cli;
 use cryptop::tui;
+
+/// Set by the SIGTERM/SIGINT handler. The embedded Zeek runtime installs
+/// its own handlers during setup, whose run-loop flag nothing consumes
+/// here, so cryptop must re-arm its own after the sensor starts.
+static TERMINATED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_termination_signal(_: i32) {
+    TERMINATED.store(true, Ordering::SeqCst);
+}
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -49,6 +59,12 @@ fn main() -> ExitCode {
         previous_hook(info);
     }));
     let interval = Duration::from_secs(cli.interval);
+    // Re-arm after Zeek's setup, which installs its own handlers.
+    unsafe {
+        let handler = on_termination_signal as extern "C" fn(i32);
+        libc::signal(libc::SIGTERM, handler as libc::sighandler_t);
+        libc::signal(libc::SIGINT, handler as libc::sighandler_t);
+    }
     let mut deadline = Instant::now() + interval;
     // For double-click detection: last left click's position and time.
     let mut last_click: Option<((u16, u16), Instant)> = None;
@@ -69,7 +85,16 @@ fn main() -> ExitCode {
         }
 
         // Wait for a key or for the next poll, whichever comes first.
-        let timeout = deadline.saturating_duration_since(Instant::now());
+        // The short cap bounds the latency of a termination signal:
+        // with SA_RESTART an interrupted poll restarts with its full
+        // timeout again.
+        let timeout = deadline
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_millis(250));
+        if TERMINATED.load(Ordering::SeqCst) {
+            break;
+        }
+
         if crossterm::event::poll(timeout).unwrap_or(false) {
             if let Ok(event) = crossterm::event::read() {
                 match event {

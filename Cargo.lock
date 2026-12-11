@@ -368,6 +368,7 @@ dependencies = [
  "cmake",
  "crossterm",
  "fake",
+ "libc",
  "rand 0.10.5",
  "ratatui",
  "serde_json",
