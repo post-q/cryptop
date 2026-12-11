@@ -46,8 +46,6 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - name: Fetch submodule over HTTPS (no SSH key on runners)
-        run: git config --global url."https://github.com/".insteadOf "git@github.com:"
       - uses: actions/checkout@v4
         with:
           submodules: recursive
