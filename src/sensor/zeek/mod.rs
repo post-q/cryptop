@@ -89,7 +89,10 @@ impl Sensor {
                         }
                     })
                     .collect();
-                eprintln!("[dbg-rs] n={n} raws={} consumed={consumed} {heads:?}", raws.len());
+                eprintln!(
+                    "[dbg-rs] n={n} raws={} consumed={consumed} {heads:?}",
+                    raws.len()
+                );
             }
             drained.extend(raws.into_iter().map(records::into_observation));
             if n < self.drain_buf.len() {

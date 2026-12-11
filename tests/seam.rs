@@ -1301,13 +1301,25 @@ fn ssh_modal_shows_record_facts() {
 
     assert_eq!(find("Connection", "Host"), "192.168.1.20");
     assert_eq!(find("Connection", "Protocol"), "SSH");
-    assert_eq!(find("Connection", "Client version"), "SSH-2.0-OpenSSH_10.0p2");
-    assert_eq!(find("Connection", "Server version"), "SSH-2.0-OpenSSH_9.9p2");
-    assert_eq!(find("Cryptography", "Key exchange"), "mlkem768x25519-sha256");
+    assert_eq!(
+        find("Connection", "Client version"),
+        "SSH-2.0-OpenSSH_10.0p2"
+    );
+    assert_eq!(
+        find("Connection", "Server version"),
+        "SSH-2.0-OpenSSH_9.9p2"
+    );
+    assert_eq!(
+        find("Cryptography", "Key exchange"),
+        "mlkem768x25519-sha256"
+    );
     assert_eq!(find("Cryptography", "Classification"), "hybrid");
     assert_eq!(find("Cryptography", "MAC"), "umac-64-etm@openssh.com");
     assert_eq!(find("Cryptography", "Compression"), "none");
-    assert_eq!(find("Cryptography", "Host key"), "ssh-ed25519 SHA256:1fuSJrznZLvfm04nMDNfWf6n9x+sWxpZ");
+    assert_eq!(
+        find("Cryptography", "Host key"),
+        "ssh-ed25519 SHA256:1fuSJrznZLvfm04nMDNfWf6n9x+sWxpZ"
+    );
     assert_eq!(find("Observations", "Direction"), "INBOUND");
     assert_eq!(find("Observations", "Auth"), "success (1 attempt)");
 }

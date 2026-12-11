@@ -62,7 +62,10 @@ pub fn parse_ssh(line: &str) -> Option<Observation> {
     let ts = object.get("ts").and_then(Value::as_f64)?;
 
     let detail = SshDetail {
-        auth_success: object.get("auth_success").and_then(Value::as_bool).unwrap_or(false),
+        auth_success: object
+            .get("auth_success")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         auth_attempts: object
             .get("auth_attempts")
             .and_then(Value::as_u64)
@@ -85,10 +88,7 @@ pub fn parse_ssh(line: &str) -> Option<Observation> {
 }
 
 fn text(value: Option<&Value>) -> String {
-    value
-        .and_then(Value::as_str)
-        .unwrap_or("-")
-        .to_string()
+    value.and_then(Value::as_str).unwrap_or("-").to_string()
 }
 
 /// Builds an observation from already-extracted ssl.log fields. Shared by
@@ -142,10 +142,7 @@ pub fn observation_from_ssh_parts(
         .filter(|k| !k.is_empty())
         .unwrap_or("UNKNOWN")
         .to_string();
-    let cipher = cipher
-        .filter(|c| !c.is_empty())
-        .unwrap_or("?")
-        .to_string();
+    let cipher = cipher.filter(|c| !c.is_empty()).unwrap_or("?").to_string();
     Observation {
         ts,
         domain,
@@ -215,7 +212,10 @@ mod tests {
         assert_eq!(ssh.auth_attempts, 1);
         assert_eq!(ssh.mac, "umac-64-etm@openssh.com");
         assert_eq!(ssh.compression, "none");
-        assert_eq!(ssh.host_key_fingerprint, "SHA256:1fuSJrznZLvfm04nMDNfWf6n9x");
+        assert_eq!(
+            ssh.host_key_fingerprint,
+            "SHA256:1fuSJrznZLvfm04nMDNfWf6n9x"
+        );
     }
 
     #[test]

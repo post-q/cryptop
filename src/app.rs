@@ -824,13 +824,25 @@ fn ssh_modal_sections(masked: bool, key: &RowKey, state: &RowState) -> Vec<view:
     let host_key = if ssh.host_key_alg == "-" && ssh.host_key_fingerprint == "-" {
         "unknown".to_string()
     } else {
-        format!("{} {}", ssh.host_key_alg.trim(), ssh.host_key_fingerprint.trim())
-            .trim()
-            .to_string()
+        format!(
+            "{} {}",
+            ssh.host_key_alg.trim(),
+            ssh.host_key_fingerprint.trim()
+        )
+        .trim()
+        .to_string()
     };
     let auth = if ssh.auth_attempts > 0 {
-        let outcome = if ssh.auth_success { "success" } else { "failed" };
-        format!("{outcome} ({} attempt{})", ssh.auth_attempts, if ssh.auth_attempts == 1 { "" } else { "s" })
+        let outcome = if ssh.auth_success {
+            "success"
+        } else {
+            "failed"
+        };
+        format!(
+            "{outcome} ({} attempt{})",
+            ssh.auth_attempts,
+            if ssh.auth_attempts == 1 { "" } else { "s" }
+        )
     } else {
         "unknown".to_string()
     };

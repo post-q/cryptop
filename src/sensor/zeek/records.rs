@@ -247,7 +247,15 @@ mod tests {
         out.extend_from_slice(&ts.to_le_bytes());
         out.extend_from_slice(&attempts.to_le_bytes());
         for text in [
-            host, kex, cipher, mac, compression, direction, client, server, host_key_alg,
+            host,
+            kex,
+            cipher,
+            mac,
+            compression,
+            direction,
+            client,
+            server,
+            host_key_alg,
             host_key_fp,
         ] {
             out.extend_from_slice(&(text.len() as u16).to_le_bytes());
@@ -346,8 +354,19 @@ mod tests {
     fn decodes_mixed_buffer() {
         let mut buf = encode(false, true, 1.0, "a.b", "TLSv13", "C", "X25519");
         buf.extend(encode_ssh(
-            true, 2.0, 1, "10.0.0.7", "curve25519-sha256", "C", "M", "none", "INBOUND", "cl",
-            "sv", "ssh-ed25519", "SHA256:x",
+            true,
+            2.0,
+            1,
+            "10.0.0.7",
+            "curve25519-sha256",
+            "C",
+            "M",
+            "none",
+            "INBOUND",
+            "cl",
+            "sv",
+            "ssh-ed25519",
+            "SHA256:x",
         ));
         let (raws, consumed) = decode_all(&buf);
         assert_eq!(raws.len(), 2);
