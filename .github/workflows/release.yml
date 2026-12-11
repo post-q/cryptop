@@ -44,6 +44,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - id: zeeksha
+        run: echo "sha=$(git rev-parse HEAD:vendor/zeek)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -53,7 +55,9 @@ jobs:
       # Live capture is the product's core feature: the linux-x86_64 release
       # binary links against the prebuilt bundle published by zeek-prebuilt
       # (log-file mode stays available; the embedded build is a superset).
-      # No bundles exist for the other targets, which stay log-only.
+      # macOS runs cannot use that bundle (no Linux containers there), so the
+      # mac leg caches its own bundle dir keyed by the vendored zeek sha and
+      # falls back to a source build on a miss (specs/prebuilt-zeek-ci.md).
       - name: Pull prebuilt Zeek bundle
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: |
@@ -64,6 +68,25 @@ jobs:
           mkdir -p target/cryptop-zeek-prebuilt
           docker cp "$cid:/opt/zeek-prebuilt/." target/cryptop-zeek-prebuilt/
           docker rm "$cid"
+      - name: Restore macOS Zeek bundle
+        id: macbundle
+        if: matrix.target == 'aarch64-apple-darwin'
+        uses: actions/cache@v4
+        with:
+          path: zeek-bundle-macos
+          key: zeek-bundle-macos-${{ steps.zeeksha.outputs.sha }}
+      # Only useful when the sha-level bundle cache missed; on a hit the
+      # source build is skipped entirely.
+      - name: Restore Zeek ccache
+        if: matrix.target == 'aarch64-apple-darwin' && steps.macbundle.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: zeek-ccache-macos
+          restore-keys: zeek-ccache-macos-
+      - name: Install macOS build deps
+        if: matrix.target == 'aarch64-apple-darwin'
+        run: brew install cmake openssl@3 libpcap libmaxminddb cppzmq bison flex ccache
       - name: Build
         run: |
           if [ "${{ matrix.target }}" = "x86_64-unknown-linux-gnu" ]; then
@@ -76,6 +99,46 @@ jobs:
             if "$bin" -c no-such-if 2>&1 | grep -q 'requires building with --features embedded-zeek'; then
               echo "::error::release binary was built without embedded-zeek"
               exit 1
+            fi
+          elif [ "${{ matrix.target }}" = "aarch64-apple-darwin" ]; then
+            export RUSTFLAGS="-L $(brew --prefix)/lib"
+            if [ -d zeek-bundle-macos/build ]; then
+              export CRYPTOPI_ZEEK_PREBUILT="$PWD/zeek-bundle-macos"
+              cargo build --release --target "${{ matrix.target }}" --features embedded-zeek
+              bin="target/${{ matrix.target }}/release/cryptop"
+              if "$bin" -c no-such-if 2>&1 | grep -q 'requires building with --features embedded-zeek'; then
+                echo "::error::release binary was built without embedded-zeek"
+                exit 1
+              fi
+            else
+              # No Linux containers on macOS: source build of the vendored
+              # zeek through build.rs. ccache makes a rerun after a bump
+              # incremental; the finished bundle is packed below so the
+              # sha-keyed cache serves it to later runs without compiling.
+              export PATH="$(brew --prefix)/opt/bison/bin:$(brew --prefix)/opt/flex/bin:$(brew --prefix)/opt/ccache/bin:$PATH"
+              export CCACHE_DIR="$HOME/.cache/ccache"
+              export CMAKE_PREFIX_PATH="$(brew --prefix);$(brew --prefix openssl@3)"
+              export OPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+              git submodule update --init --recursive --depth 1
+              cargo build --release --target "${{ matrix.target }}" --features embedded-zeek
+              bin="target/${{ matrix.target }}/release/cryptop"
+              if "$bin" -c no-such-if 2>&1 | grep -q 'requires building with --features embedded-zeek'; then
+                echo "::error::release binary was built without embedded-zeek"
+                exit 1
+              fi
+              out=""
+              for d in target/${{ matrix.target }}/release/build/cryptotop-*/out; do
+                if [ -d "$d/zeek-install" ]; then out="$d"; fi
+              done
+              if [ -z "$out" ]; then
+                echo "::error::zeek install dir not found after source build"
+                exit 1
+              fi
+              mkdir -p zeek-bundle-macos
+              cp -R "$out/zeek-install" zeek-bundle-macos/zeek-install
+              cp -R "$out/build" zeek-bundle-macos/build
+              find zeek-bundle-macos/build -type f ! -name '*.a' -delete
+              find zeek-bundle-macos/build -type d -empty -delete
             fi
           else
             cargo build --release --target "${{ matrix.target }}"

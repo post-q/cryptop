@@ -11,3 +11,5 @@ specs/
 # already existing elements were commented out
 
 #/target
+# macOS bundle cache dir (release.yml mac leg)
+/zeek-bundle-macos

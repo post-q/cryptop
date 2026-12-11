@@ -189,7 +189,14 @@ fn main() {
     // group above and resolve those symbols, so the dynamic flag would
     // force the consumer to install the matching dev packages. Source
     // builds have no such archives and keep the full list.
-    for lib in ["pcap", "ssl", "crypto", "z", "maxminddb", "stdc++", "dl"] {
+    // Apple platforms have no legacy libstdc++; the C++ runtime there is
+    // libc++. Linux and friends use libstdc++.
+    let cpp = if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        "c++"
+    } else {
+        "stdc++"
+    };
+    for lib in ["pcap", "ssl", "crypto", "z", "maxminddb", cpp, "dl"] {
         if build_dir.join(format!("lib{lib}.a")).is_file() {
             continue;
         }
