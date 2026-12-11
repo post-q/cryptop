@@ -1,6 +1,9 @@
 # Changelog
 ## 0.7.2 - 2026-12-11
 
+### Miscellaneous Tasks
+- Release cryptotop version 0.7.2
+
 ### Other
 - Install libpcap-dev and libmaxminddb-dev for the release bundle link
 - Make the zeek bundle self-contained for pcap and maxminddb
