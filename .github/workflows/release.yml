@@ -49,7 +49,33 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
-      - run: cargo build --release --target ${{ matrix.target }}
+      # Live capture is the product's core feature: the linux-x86_64 release
+      # binary links against the prebuilt bundle published by zeek-prebuilt
+      # (log-file mode stays available; the embedded build is a superset).
+      # No bundles exist for the other targets, which stay log-only.
+      - name: Pull prebuilt Zeek bundle
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: |
+          tag="$(git -C vendor/zeek rev-parse HEAD)"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/deps/zeek"
+          docker pull "${image}:${tag}"
+          cid="$(docker create "${image}:${tag}" /bin/true)"
+          mkdir -p target/cryptop-zeek-prebuilt
+          docker cp "$cid:/opt/zeek-prebuilt/." target/cryptop-zeek-prebuilt/
+          docker rm "$cid"
+      - name: Build
+        run: |
+          if [ "${{ matrix.target }}" = "x86_64-unknown-linux-gnu" ]; then
+            export CRYPTOPI_ZEEK_PREBUILT="$PWD/target/cryptop-zeek-prebuilt"
+            cargo build --release --target "${{ matrix.target }}" --features embedded-zeek
+            bin="target/${{ matrix.target }}/release/cryptop"
+            if "$bin" -c no-such-if 2>&1 | grep -q 'requires building with --features embedded-zeek'; then
+              echo "::error::release binary was built without embedded-zeek"
+              exit 1
+            fi
+          else
+            cargo build --release --target "${{ matrix.target }}"
+          fi
       - name: Package
         run: |
           version="${{ needs.verify.outputs.version }}"
