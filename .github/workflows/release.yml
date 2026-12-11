@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -56,7 +57,7 @@ jobs:
       - name: Pull prebuilt Zeek bundle
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: |
-          tag="$(git -C vendor/zeek rev-parse HEAD)"
+          tag="$(git rev-parse HEAD:vendor/zeek)"
           image="ghcr.io/${GITHUB_REPOSITORY,,}/deps/zeek"
           docker pull "${image}:${tag}"
           cid="$(docker create "${image}:${tag}" /bin/true)"

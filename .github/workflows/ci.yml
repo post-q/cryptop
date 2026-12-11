@@ -78,7 +78,7 @@ jobs:
         id: sha
         run: |
           echo "image=ghcr.io/${GITHUB_REPOSITORY,,}/deps/zeek" >> "$GITHUB_OUTPUT"
-          echo "tag=$(git -C vendor/zeek rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tag=$(git rev-parse HEAD:vendor/zeek)" >> "$GITHUB_OUTPUT"
       - name: Extract prebuilt Zeek bundle
         id: prebuilt
         run: |

@@ -43,7 +43,7 @@ jobs:
           # deps/zeek under the repo's namespace: reads as a build dependency,
           # not a shipped binary.
           repo="ghcr.io/${GITHUB_REPOSITORY,,}/deps/zeek"
-          tag="$(git -C vendor/zeek rev-parse HEAD)"
+          tag="$(git rev-parse HEAD:vendor/zeek)"
           echo "repo=$repo" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           if docker manifest inspect "$repo:$tag" >/dev/null 2>&1; then
