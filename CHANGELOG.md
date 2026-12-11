@@ -1,5 +1,13 @@
 # Changelog
+## 0.7.6 - 2026-12-11
+
+### Bug Fixes
+- Build the zeek shim on macOS
+
 ## 0.7.5 - 2026-12-11
+
+### Miscellaneous Tasks
+- Release cryptotop version 0.7.5
 
 ### Other
 - Switch the zeek submodule URL to HTTPS
