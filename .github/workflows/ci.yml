@@ -85,7 +85,10 @@ jobs:
           echo "image=ghcr.io/${GITHUB_REPOSITORY,,}/deps/zeek" >> "$GITHUB_OUTPUT"
           docker login ghcr.io -u "${{ github.actor }}" -p "${{ secrets.GITHUB_TOKEN }}"
           if docker pull "${image}:${{ steps.sha.outputs.tag }}"; then
-            cid="$(docker create "${image}:${{ steps.sha.outputs.tag }}")"
+            # The scratch image has no CMD: docker create requires a command
+            # argument then. It is metadata only — the container is extracted
+            # with docker cp and never started, so /bin/true need not exist.
+            cid="$(docker create "${image}:${{ steps.sha.outputs.tag }}" /bin/true)"
             mkdir -p target/cryptop-zeek-prebuilt
             docker cp "$cid:/opt/zeek-prebuilt/." target/cryptop-zeek-prebuilt/
             docker rm "$cid" >/dev/null
