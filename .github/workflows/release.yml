@@ -67,6 +67,9 @@ jobs:
       - name: Build
         run: |
           if [ "${{ matrix.target }}" = "x86_64-unknown-linux-gnu" ]; then
+            # The bundle's link script needs these two at link time; the
+            # other deps it mentions (ssl, crypto, z, stdc++) are preinstalled.
+            sudo apt-get update && sudo apt-get install -y libpcap-dev libmaxminddb-dev
             export CRYPTOPI_ZEEK_PREBUILT="$PWD/target/cryptop-zeek-prebuilt"
             cargo build --release --target "${{ matrix.target }}" --features embedded-zeek
             bin="target/${{ matrix.target }}/release/cryptop"
