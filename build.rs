@@ -184,7 +184,15 @@ fn main() {
     );
     println!("cargo:rustc-link-arg=-Wl,--no-whole-archive");
     println!("cargo:rustc-link-arg={}", link_script.display());
+    // A bundle may carry system static archives in build/ (the builder
+    // copies libpcap.a, libmaxminddb.a); they are already in the linker
+    // group above and resolve those symbols, so the dynamic flag would
+    // force the consumer to install the matching dev packages. Source
+    // builds have no such archives and keep the full list.
     for lib in ["pcap", "ssl", "crypto", "z", "maxminddb", "stdc++", "dl"] {
+        if build_dir.join(format!("lib{lib}.a")).is_file() {
+            continue;
+        }
         println!("cargo:rustc-link-lib=dylib={lib}");
     }
 }

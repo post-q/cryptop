@@ -33,8 +33,26 @@ RUN cmake vendor/zeek -B build \
     && cmake --install build \
     && ar d "$(find build -name libbroker.a | head -1)" sqlite3.c.o
 # Only the archives matter; relative layout preserved for the archive walk.
-RUN mkdir -p /opt/zeek-prebuilt/build \
-    && find build -name '*.a' -exec cp --parents '{}' /opt/zeek-prebuilt/ ';'
+# Zeek links libpcap/libmaxminddb dynamically, so their symbols stay
+# unresolved inside libzeek_lib.a and every consumer would need the dev
+# packages at link time. Copying static archives into build/ makes the
+# bundle self-contained: build.rs' archive walk picks them up into the
+# linker group and skips the matching dylib flags (specs/prebuilt-zeek-ci.md).
+#
+# libmaxminddb.a (Debian) needs nothing beyond libc. The distro libpcap.a
+# cannot be used as-is: its dbus/rdma/systemd objects drag in libdbus,
+# libibverbs, libnl-route and libsystemd — the distro's build features, not
+# capture features cryptop uses. So a minimal libpcap (same 1.10.4 as the
+# builder's libpcap0.8) is compiled with those transports disabled; only
+# libc remains in its contract.
+RUN git clone -q --depth 1 --branch libpcap-1.10.4 \
+      https://github.com/the-tcpdump-group/libpcap /src/libpcap \
+    && cd /src/libpcap \
+    && ./configure --disable-dbus --disable-rdma --without-libnl --disable-shared >/dev/null \
+    && make -j"$(nproc)" >/dev/null \
+    && mkdir -p /opt/zeek-prebuilt/build \
+    && find build -name '*.a' -exec cp --parents '{}' /opt/zeek-prebuilt/ ';' \
+    && cp /src/libpcap/libpcap.a /usr/lib/x86_64-linux-gnu/libmaxminddb.a /opt/zeek-prebuilt/build/
 
 # The published image is never executed: Pipeline B extracts /opt/zeek-prebuilt
 # via docker create + docker cp. No base image is needed, so the bundle ships
