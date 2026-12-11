@@ -1,6 +1,9 @@
 # Changelog
 ## 0.5.0 - 2026-12-11
 
+### Miscellaneous Tasks
+- Release cryptotop version 0.5.0
+
 ### Other
 - Pass a command to docker create for the scratch bundle image
 - Gate crates.io publish on a successful release build
