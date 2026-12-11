@@ -1,8 +1,10 @@
 //! Build script. Without the `embedded-zeek` feature it does nothing; with it,
 //! it configures and builds the vendored Zeek as a static library
-//! (`ZEEK_STANDALONE=OFF`), compiles the C++ shim against its headers, and
-//! wires up the whole-archive link (the archive carries global constructors,
-//! so every byte of it must be linked).
+//! (`ZEEK_STANDALONE=OFF`) — or links a prebuilt bundle from
+//! `$CRYPTOPI_ZEEK_PREBUILT` when one exists (specs/prebuilt-zeek-ci.md) —,
+//! compiles the C++ shim against the Zeek headers, and wires up the
+//! whole-archive link (the archive carries global constructors, so every
+//! byte of it must be linked).
 
 use std::env;
 use std::os::unix::fs::MetadataExt;
@@ -22,87 +24,107 @@ fn main() {
     println!("cargo:rerun-if-changed=vendor/zeek/src/CMakeLists.txt");
     println!("cargo:rerun-if-changed=vendor/zeek/scripts/CMakeLists.txt");
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
-    // ZEEK_SCRIPT_INSTALL_PATH bakes CMAKE_INSTALL_PREFIX/share/zeek into
-    // the install manifest as an absolute path, so the prefix must be set
-    // at configure time (cmake --install --prefix cannot redirect it).
-    let install_dir = out_dir.join("zeek-install");
-    let mut cfg = cmake::Config::new("vendor/zeek");
-    // ccache shortens the (rare but huge) full C++ rebuilds and the repeated
-    // single-TU shim rebuilds; it is optional.
-    if which("ccache").is_some() {
-        cfg.define("CMAKE_CXX_COMPILER_LAUNCHER", "ccache")
-            .define("CMAKE_C_COMPILER_LAUNCHER", "ccache");
-    }
-    // Explicit -j for the C++ build: cargo's jobserver is unavailable
-    // inside the build script (gmake logs "jobserver unavailable: using
-    // -j1"), so the whole tree would otherwise compile single-core. The
-    // cmake crate's -j comes from NUM_JOBS; there is no builder API.
-    // Single-threaded build script: setting an env var here races nothing.
-    unsafe {
-        std::env::set_var(
-            "NUM_JOBS",
-            std::thread::available_parallelism()
-                .map_or(1, std::num::NonZeroUsize::get)
-                .to_string(),
-        );
-    }
-    let out = cfg
-        .define("CMAKE_INSTALL_PREFIX", &install_dir)
-        .define("ZEEK_STANDALONE", "OFF")
-        .define("BUILD_SHARED_LIBS", "OFF")
-        .define("BUILD_STATIC_BROKER", "ON")
-        .define("BUILD_STATIC_BINPAC", "ON")
-        .define("USE_SQLITE", "OFF") // broker bundles its own sqlite; zeek's copy duplicates its symbols
-        .define("BROKER_DISABLE_TESTS", "ON") // broker tests cannot link after libbroker.a is stripped below
-        .define("BROKER_DISABLE_DOCS", "ON") // same for its doc example executables
-        // No pybind11 compile: zeekctl and zeek-client are not installed.
-        .define("DISABLE_PYTHON_BINDINGS", "ON")
-        // Spicy is required: base scripts unconditionally reference
-        // spicy-only analyzer tags (Syslog_TCP, QUIC, LDAP, Redis, PostgreSQL).
-        .define("ZEEK_ENABLE_FUZZERS", "OFF")
-        .define("ENABLE_CLUSTER_BACKEND_ZEROMQ", "OFF")
-        .define("INSTALL_ZEEKCTL", "OFF")
-        .define("INSTALL_ZEEK_CLIENT", "OFF")
-        .define("CMAKE_BUILD_TYPE", "Release")
-        // The cmake crate otherwise injects a multi-token CMAKE_ASM_FLAGS,
-        // which spicy's `set(CMAKE_ASM_FLAGS ${CMAKE_ASM_FLAGS} ...)` listifies
-        // into semicolon-separated flags that make executes as shell commands.
-        .define("CMAKE_ASM_FLAGS", "")
-        .no_build_target(true)
-        // Explicit -j: cargo's jobserver is unavailable inside the build
-        // script (gmake logs "jobserver unavailable: using -j1"), so the
-        // whole C++ tree would otherwise compile single-core. The cmake
-        // crate's -j comes from NUM_JOBS (there is no builder API).
-        .build();
-    // The cmake crate's build tree lives under OUT_DIR/build.
-    let build_dir = out.join("build");
+    // Prebuilt bundle (specs/prebuilt-zeek-ci.md): when CRYPTOPI_ZEEK_PREBUILT
+    // points at a bundle — `build/` holding the cmake build tree's static
+    // archives and `zeek-install/` holding headers plus the scripts tree —
+    // skip cmake entirely and link against the bundle. The bundle is built
+    // once per pinned vendor/zeek commit; the linker script is regenerated
+    // below from the bundle's own archives, so no OUT_DIR-dependent paths
+    // are needed in the bundle itself.
+    let prebuilt = {
+        println!("cargo:rerun-if-env-changed=CRYPTOPI_ZEEK_PREBUILT");
+        env::var_os("CRYPTOPI_ZEEK_PREBUILT")
+            .map(PathBuf::from)
+            .filter(|pre| pre.join("build").is_dir() && pre.join("zeek-install").is_dir())
+    };
+    let (build_dir, install_dir) = if let Some(pre) = prebuilt {
+        println!("cargo:rerun-if-changed={}", pre.display());
+        (pre.join("build"), pre.join("zeek-install"))
+    } else {
+        // ZEEK_SCRIPT_INSTALL_PATH bakes CMAKE_INSTALL_PREFIX/share/zeek into
+        // the install manifest as an absolute path, so the prefix must be set
+        // at configure time (cmake --install --prefix cannot redirect it).
+        let install_dir = out_dir.join("zeek-install");
+        let mut cfg = cmake::Config::new("vendor/zeek");
+        // ccache shortens the (rare but huge) full C++ rebuilds and the repeated
+        // single-TU shim rebuilds; it is optional.
+        if which("ccache").is_some() {
+            cfg.define("CMAKE_CXX_COMPILER_LAUNCHER", "ccache")
+                .define("CMAKE_C_COMPILER_LAUNCHER", "ccache");
+        }
+        // Explicit -j for the C++ build: cargo's jobserver is unavailable
+        // inside the build script (gmake logs "jobserver unavailable: using
+        // -j1"), so the whole tree would otherwise compile single-core. The
+        // cmake crate's -j comes from NUM_JOBS; there is no builder API.
+        // Single-threaded build script: setting an env var here races nothing.
+        unsafe {
+            std::env::set_var(
+                "NUM_JOBS",
+                std::thread::available_parallelism()
+                    .map_or(1, std::num::NonZeroUsize::get)
+                    .to_string(),
+            );
+        }
+        let out = cfg
+            .define("CMAKE_INSTALL_PREFIX", &install_dir)
+            .define("ZEEK_STANDALONE", "OFF")
+            .define("BUILD_SHARED_LIBS", "OFF")
+            .define("BUILD_STATIC_BROKER", "ON")
+            .define("BUILD_STATIC_BINPAC", "ON")
+            .define("USE_SQLITE", "OFF") // broker bundles its own sqlite; zeek's copy duplicates its symbols
+            .define("BROKER_DISABLE_TESTS", "ON") // broker tests cannot link after libbroker.a is stripped below
+            .define("BROKER_DISABLE_DOCS", "ON") // same for its doc example executables
+            // No pybind11 compile: zeekctl and zeek-client are not installed.
+            .define("DISABLE_PYTHON_BINDINGS", "ON")
+            // Spicy is required: base scripts unconditionally reference
+            // spicy-only analyzer tags (Syslog_TCP, QUIC, LDAP, Redis, PostgreSQL).
+            .define("ZEEK_ENABLE_FUZZERS", "OFF")
+            .define("ENABLE_CLUSTER_BACKEND_ZEROMQ", "OFF")
+            .define("INSTALL_ZEEKCTL", "OFF")
+            .define("INSTALL_ZEEK_CLIENT", "OFF")
+            .define("CMAKE_BUILD_TYPE", "Release")
+            // The cmake crate otherwise injects a multi-token CMAKE_ASM_FLAGS,
+            // which spicy's `set(CMAKE_ASM_FLAGS ${CMAKE_ASM_FLAGS} ...)` listifies
+            // into semicolon-separated flags that make executes as shell commands.
+            .define("CMAKE_ASM_FLAGS", "")
+            .no_build_target(true)
+            // Explicit -j: cargo's jobserver is unavailable inside the build
+            // script (gmake logs "jobserver unavailable: using -j1"), so the
+            // whole C++ tree would otherwise compile single-core. The cmake
+            // crate's -j comes from NUM_JOBS (there is no builder API).
+            .build();
+        // The cmake crate's build tree lives under OUT_DIR/build.
+        let build_dir = out.join("build");
+
+        let status = Command::new("cmake")
+            .arg("--install")
+            .arg(&build_dir)
+            .status()
+            .expect("failed to run cmake --install");
+
+        // Both zeek and broker statically embed sqlite (different versions, same
+        // symbols). Zeek's USE_SQLITE option cannot exclude its copy (upstream
+        // generator expression bug), so drop broker's sqlite3.c.o instead: its
+        // symbols resolve from the zeek copy (SQLite ABI is compatible across
+        // 3.x), and zeek's sqlite3.c.o is always pulled in by libzeek_lib.a.
+        // Pipeline A performs the same stripping before bundling.
+        let broker_archive = find_archive(&build_dir, "libbroker.a")
+            .expect("libbroker.a was not built; check the cmake build log");
+        let _ = Command::new("ar")
+            .arg("d")
+            .arg(&broker_archive)
+            .arg("sqlite3.c.o")
+            .status()
+            .expect("failed to run ar on libbroker.a");
+        if !status.success() {
+            panic!("cmake --install failed");
+        }
+        (build_dir, install_dir)
+    };
 
     // The static archive is named libzeek_lib.a (target name zeek_lib).
     let libzeek = find_archive(&build_dir, "libzeek_lib.a")
         .expect("libzeek_lib.a was not built; check the cmake build log");
-    let install_dir = out_dir.join("zeek-install");
-    let status = Command::new("cmake")
-        .arg("--install")
-        .arg(&build_dir)
-        .status()
-        .expect("failed to run cmake --install");
-
-    // Both zeek and broker statically embed sqlite (different versions, same
-    // symbols). Zeek's USE_SQLITE option cannot exclude its copy (upstream
-    // generator expression bug), so drop broker's sqlite3.c.o instead: its
-    // symbols resolve from the zeek copy (SQLite ABI is compatible across
-    // 3.x), and zeek's sqlite3.c.o is always pulled in by libzeek_lib.a.
-    let broker_archive = find_archive(&build_dir, "libbroker.a")
-        .expect("libbroker.a was not built; check the cmake build log");
-    let _ = Command::new("ar")
-        .arg("d")
-        .arg(&broker_archive)
-        .arg("sqlite3.c.o")
-        .status()
-        .expect("failed to run ar on libbroker.a");
-    if !status.success() {
-        panic!("cmake --install failed");
-    }
     let scripts_dir = install_dir.join("share/zeek");
     println!(
         "cargo:rustc-env=CRYPTOPI_ZEEK_SCRIPTS_DEFAULT={}",

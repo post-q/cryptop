@@ -56,10 +56,17 @@ jobs:
       - run: cargo test --all
       - run: cargo build --release
 
-  # The embedded-Zeek variant: vendor/zeek builds as a static library
-  # (cmake + flex + bison + libpcap + OpenSSL). Heavy: ~20 min.
+  # The embedded-Zeek variant. Normally links a prebuilt Zeek bundle image
+  # (ghcr.io/<repo>/cryptop-zeek:<submodule-sha>, published by
+  # zeek-prebuilt.yml); when the image is missing for the pinned submodule
+  # commit, it falls back to building Zeek from source and dispatches the
+  # bundle job for future runs.
   test-embedded-zeek:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+      packages: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,9 +74,38 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - name: Compute bundle image name and tag
+        id: sha
+        run: |
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}/cryptop-zeek" >> "$GITHUB_OUTPUT"
+          echo "tag=$(git -C vendor/zeek rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Extract prebuilt Zeek bundle
+        id: prebuilt
+        run: |
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}/cryptop-zeek" >> "$GITHUB_OUTPUT"
+          docker login ghcr.io -u "${{ github.actor }}" -p "${{ secrets.GITHUB_TOKEN }}"
+          if docker pull "${image}:${{ steps.sha.outputs.tag }}"; then
+            cid="$(docker create "${image}:${{ steps.sha.outputs.tag }}")"
+            mkdir -p target/cryptop-zeek-prebuilt
+            docker cp "$cid:/opt/zeek-prebuilt/." target/cryptop-zeek-prebuilt/
+            docker rm "$cid" >/dev/null
+            echo "bundle=target/cryptop-zeek-prebuilt" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::no prebuilt Zeek bundle for submodule sha ${{ steps.sha.outputs.tag }}; building from source and dispatching zeek-prebuilt.yml"
+            echo "bundle=" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          image: ${{ steps.sha.outputs.image }}
+      - name: Dispatch bundle build for future runs
+        if: steps.prebuilt.outputs.bundle == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run zeek-prebuilt.yml --ref "${GITHUB_REF_NAME}"
+      # Dependencies are only needed on the source-build fallback, but
+      # installing them unconditionally is cheaper than branching.
       - run: sudo apt-get update && sudo apt-get install -y cmake flex bison libfl-dev libpcap-dev libssl-dev zlib1g-dev ninja-build ccache libmaxminddb-dev
-      # Persist the C++ object cache across runs: the vendored zeek tree
-      # rarely changes, so the ~20 min static build drops to minutes.
+      # The source-build fallback keeps its own ccache; harmless on the
+      # bundle path, and warm caches cross-feed zeek-prebuilt.yml.
       - uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
@@ -78,6 +114,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: embedded-zeek
+      # Empty CRYPTOPI_ZEEK_PREBUILT is ignored by build.rs, which then runs
+      # the full cmake source build (fallback).
       - run: cargo clippy --features embedded-zeek --all-targets -- -D warnings
+        env:
+          CRYPTOPI_ZEEK_PREBUILT: ${{ steps.prebuilt.outputs.bundle }}
       - run: cargo test --features embedded-zeek
+        env:
+          CRYPTOPI_ZEEK_PREBUILT: ${{ steps.prebuilt.outputs.bundle }}
       - run: cargo build --release --features embedded-zeek
+        env:
+          CRYPTOPI_ZEEK_PREBUILT: ${{ steps.prebuilt.outputs.bundle }}
