@@ -1,4 +1,9 @@
 # Changelog
+## 0.7.3 - 2026-12-11
+
+### Other
+- Build macOS releases with embedded zeek via cached source builds
+
 ## 0.7.2 - 2026-12-11
 
 ### Miscellaneous Tasks
