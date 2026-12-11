@@ -51,40 +51,17 @@ jobs:
           fi
       - if: steps.meta.outputs.exists == 'true'
         run: echo "Bundle image already present for sha ${{ steps.meta.outputs.tag }}; skipping build"
-      - name: Install Zeek build dependencies
-        if: steps.meta.outputs.exists == 'false'
-        run: sudo apt-get update && sudo apt-get install -y cmake flex bison libfl-dev libpcap-dev libssl-dev zlib1g-dev ninja-build ccache libmaxminddb-dev
-      # Same build.rs invocation, same cmake flags, same ccache key family as
-      # the source-build fallback in ci.yml, so a warm cache cross-feeds.
-      - uses: actions/cache@v4
-        if: steps.meta.outputs.exists == 'false'
-        with:
-          path: ~/.cache/ccache
-          key: ccache-embedded-zeek-${{ github.sha }}
-          restore-keys: ccache-embedded-zeek-
-      - uses: Swatinem/rust-cache@v2
-        if: steps.meta.outputs.exists == 'false'
-        with:
-          key: embedded-zeek-bundle
-      - name: Build Zeek static library via build.rs
-        if: steps.meta.outputs.exists == 'false'
-        run: cargo build --features embedded-zeek --lib
-      - name: Stage bundle
-        if: steps.meta.outputs.exists == 'false'
-        run: |
-          out="$(dirname "$(find target/debug/build -name zeek-deps.ld -path '*cryptotop*' | head -1)")"
-          test -n "$out"
-          mkdir -p bundle/build
-          # Only the static archives matter; rsync keeps their build-tree
-          # relative layout and hardlink identities for the archive dedup.
-          rsync -aH --include='*/' --include='*.a' --exclude='*' "$out/build/" bundle/build/
-          cp -r "$out/zeek-install" bundle/
-          du -sh bundle
+      # All Zeek build dependencies live in .github/zeek-builder.Dockerfile
+      # (ubuntu:24.04); the runner needs nothing but docker. The builder stage
+      # compiles with the flags from tools/zeek-cmake.defs, the same source
+      # build.rs consumes for a fallback source build.
       - uses: docker/build-push-action@v6
         if: steps.meta.outputs.exists == 'false'
         with:
           context: .
-          file: .github/zeek-bundle.Dockerfile
+          file: .github/zeek-builder.Dockerfile
           push: true
           tags: ${{ steps.meta.outputs.repo }}:${{ steps.meta.outputs.tag }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           provenance: false

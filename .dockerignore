@@ -1,0 +1,8 @@
+# The bundle-builder image only COPYs tools/zeek-cmake.defs and vendor/zeek;
+# everything else is context weight.
+target/
+.git/
+.github/
+specs/
+tools/smoke/
+vendor/zeek/.git*

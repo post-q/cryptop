@@ -24,6 +24,7 @@ fn main() {
     println!("cargo:rerun-if-changed=vendor/zeek/src/CMakeLists.txt");
     println!("cargo:rerun-if-changed=vendor/zeek/scripts/CMakeLists.txt");
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     // Prebuilt bundle (specs/prebuilt-zeek-ci.md): when CRYPTOPI_ZEEK_PREBUILT
     // points at a bundle — `build/` holding the cmake build tree's static
     // archives and `zeek-install/` holding headers plus the scripts tree —
@@ -65,28 +66,26 @@ fn main() {
                     .to_string(),
             );
         }
+        // The defines shared with .github/zeek-builder.Dockerfile (the prebuilt
+        // bundle) live in tools/zeek-cmake.defs so the two build paths cannot
+        // drift; only host-derived settings are passed here.
+        let defs = manifest.join("tools/zeek-cmake.defs");
+        println!("cargo:rerun-if-changed={}", defs.display());
+        for line in std::fs::read_to_string(&defs)
+            .expect("tools/zeek-cmake.defs is unreadable")
+            .lines()
+        {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let (key, value) = line
+                .split_once('=')
+                .expect("tools/zeek-cmake.defs: expected KEY=VALUE");
+            cfg.define(key, value);
+        }
         let out = cfg
             .define("CMAKE_INSTALL_PREFIX", &install_dir)
-            .define("ZEEK_STANDALONE", "OFF")
-            .define("BUILD_SHARED_LIBS", "OFF")
-            .define("BUILD_STATIC_BROKER", "ON")
-            .define("BUILD_STATIC_BINPAC", "ON")
-            .define("USE_SQLITE", "OFF") // broker bundles its own sqlite; zeek's copy duplicates its symbols
-            .define("BROKER_DISABLE_TESTS", "ON") // broker tests cannot link after libbroker.a is stripped below
-            .define("BROKER_DISABLE_DOCS", "ON") // same for its doc example executables
-            // No pybind11 compile: zeekctl and zeek-client are not installed.
-            .define("DISABLE_PYTHON_BINDINGS", "ON")
-            // Spicy is required: base scripts unconditionally reference
-            // spicy-only analyzer tags (Syslog_TCP, QUIC, LDAP, Redis, PostgreSQL).
-            .define("ZEEK_ENABLE_FUZZERS", "OFF")
-            .define("ENABLE_CLUSTER_BACKEND_ZEROMQ", "OFF")
-            .define("INSTALL_ZEEKCTL", "OFF")
-            .define("INSTALL_ZEEK_CLIENT", "OFF")
-            .define("CMAKE_BUILD_TYPE", "Release")
-            // The cmake crate otherwise injects a multi-token CMAKE_ASM_FLAGS,
-            // which spicy's `set(CMAKE_ASM_FLAGS ${CMAKE_ASM_FLAGS} ...)` listifies
-            // into semicolon-separated flags that make executes as shell commands.
-            .define("CMAKE_ASM_FLAGS", "")
             .no_build_target(true)
             // Explicit -j: cargo's jobserver is unavailable inside the build
             // script (gmake logs "jobserver unavailable: using -j1"), so the
@@ -132,7 +131,6 @@ fn main() {
     );
 
     // Shim: the only C++ in the tree.
-    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let shim = manifest.join("src/sensor/zeek/shim/zeek_shim.cc");
     let mut build = cc::Build::new();
     build

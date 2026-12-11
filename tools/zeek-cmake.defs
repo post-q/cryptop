@@ -1,0 +1,28 @@
+# Cmake defines shared verbatim by build.rs (source build / fallback) and
+# .github/zeek-builder.Dockerfile (bundle image, the prebuilt pipeline).
+# One KEY=VALUE per line; '#' comments and blank lines are ignored.
+# build.rs additionally passes CMAKE_INSTALL_PREFIX and the ccache compiler
+# launchers (host-derived, deliberately not shared here).
+ZEEK_STANDALONE=OFF
+BUILD_SHARED_LIBS=OFF
+BUILD_STATIC_BROKER=ON
+BUILD_STATIC_BINPAC=ON
+# broker bundles its own sqlite; zeek's copy duplicates its symbols
+USE_SQLITE=OFF
+# broker tests cannot link after libbroker.a is stripped of sqlite3.c.o
+BROKER_DISABLE_TESTS=ON
+# same for its doc example executables
+BROKER_DISABLE_DOCS=ON
+# no pybind11 compile: zeekctl and zeek-client are not installed
+DISABLE_PYTHON_BINDINGS=ON
+# spicy is required: base scripts unconditionally reference spicy-only
+# analyzer tags (Syslog_TCP, QUIC, LDAP, Redis, PostgreSQL)
+ZEEK_ENABLE_FUZZERS=OFF
+ENABLE_CLUSTER_BACKEND_ZEROMQ=OFF
+INSTALL_ZEEKCTL=OFF
+INSTALL_ZEEK_CLIENT=OFF
+CMAKE_BUILD_TYPE=Release
+# the cmake crate otherwise injects a multi-token CMAKE_ASM_FLAGS, which
+# spicy's `set(CMAKE_ASM_FLAGS ${CMAKE_ASM_FLAGS} ...)` listifies into
+# semicolon-separated flags that make executes as shell commands
+CMAKE_ASM_FLAGS=
