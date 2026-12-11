@@ -1,5 +1,5 @@
 # Changelog
-## 0.6.0 - 2026-12-11
+## 0.7.0 - 2026-12-11
 
 ### Other
 - Build the linux-x86_64 binary with embedded Zeek
