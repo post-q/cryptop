@@ -1,5 +1,13 @@
 # Changelog
+## 0.7.1 - 2026-12-11
+
+### Other
+- Derive the bundle tag from the pinned submodule sha
+
 ## 0.7.0 - 2026-12-11
+
+### Miscellaneous Tasks
+- Release cryptotop version 0.7.0
 
 ### Other
 - Build the linux-x86_64 binary with embedded Zeek
