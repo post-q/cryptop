@@ -9,10 +9,14 @@
 # build. Keep the procedure in sync with build.rs: configure, build, install,
 # then strip broker's sqlite3.c.o (duplicate SQLite symbols; zeek's copy
 # wins). Build context is the repository root (see .dockerignore).
+# ubuntu:24.04 is the leanest glibc base that carries the full toolchain via
+# apt; the install layer is cached between runs (cache-from/to: type=gha) and
+# only rebuilds when the base digest moves or the cache is evicted.
 FROM ubuntu:24.04 AS build
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential cmake flex bison libfl-dev libpcap-dev libssl-dev \
-    zlib1g-dev libmaxminddb-dev python3
+    zlib1g-dev libmaxminddb-dev python3 \
+    && rm -rf /var/lib/apt/lists/*
 COPY tools/zeek-cmake.defs /src/tools/zeek-cmake.defs
 COPY vendor/zeek/ /src/vendor/zeek/
 # No git in the build context: zeek's cmake runs the sanctioned tarball flow
@@ -32,5 +36,8 @@ RUN cmake vendor/zeek -B build \
 RUN mkdir -p /opt/zeek-prebuilt/build \
     && find build -name '*.a' -exec cp --parents '{}' /opt/zeek-prebuilt/ ';'
 
-FROM ubuntu:24.04
+# The published image is never executed: Pipeline B extracts /opt/zeek-prebuilt
+# via docker create + docker cp. No base image is needed, so the bundle ships
+# bare — about 78 MB less per pull.
+FROM scratch
 COPY --from=build /opt/zeek-prebuilt /opt/zeek-prebuilt
