@@ -11,6 +11,7 @@
 
 ### Miscellaneous Tasks
 - Route hook traces to a file outside the captured pty
+- Release cryptotop version 0.4.0
 
 ### Other
 - Install libfl-dev for spicy's FlexLexer.h
