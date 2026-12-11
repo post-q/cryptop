@@ -1,5 +1,8 @@
 # Changelog
-## 0.7.3 - 2026-12-11
+## 0.7.4 - 2026-12-11
+
+### Miscellaneous Tasks
+- Release cryptotop version 0.7.3
 
 ### Other
 - Build macOS releases with embedded zeek via cached source builds
