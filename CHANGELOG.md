@@ -1,8 +1,14 @@
 # Changelog
+## 0.7.5 - 2026-12-11
+
+### Other
+- Switch the zeek submodule URL to HTTPS
+
 ## 0.7.4 - 2026-12-11
 
 ### Miscellaneous Tasks
 - Release cryptotop version 0.7.3
+- Release cryptotop version 0.7.4
 
 ### Other
 - Build macOS releases with embedded zeek via cached source builds
