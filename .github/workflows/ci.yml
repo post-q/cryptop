@@ -57,7 +57,7 @@ jobs:
       - run: cargo build --release
 
   # The embedded-Zeek variant. Normally links a prebuilt Zeek bundle image
-  # (ghcr.io/<repo>/cryptop-zeek:<submodule-sha>, published by
+  # (ghcr.io/<repo>/deps/zeek:<submodule-sha>, published by
   # zeek-prebuilt.yml); when the image is missing for the pinned submodule
   # commit, it falls back to building Zeek from source and dispatches the
   # bundle job for future runs.
@@ -77,12 +77,12 @@ jobs:
       - name: Compute bundle image name and tag
         id: sha
         run: |
-          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}/cryptop-zeek" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}/deps/zeek" >> "$GITHUB_OUTPUT"
           echo "tag=$(git -C vendor/zeek rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Extract prebuilt Zeek bundle
         id: prebuilt
         run: |
-          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}/cryptop-zeek" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}/deps/zeek" >> "$GITHUB_OUTPUT"
           docker login ghcr.io -u "${{ github.actor }}" -p "${{ secrets.GITHUB_TOKEN }}"
           if docker pull "${image}:${{ steps.sha.outputs.tag }}"; then
             cid="$(docker create "${image}:${{ steps.sha.outputs.tag }}")"

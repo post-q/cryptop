@@ -40,7 +40,9 @@ jobs:
       - name: Check whether an image for this submodule sha exists
         id: meta
         run: |
-          repo="ghcr.io/${GITHUB_REPOSITORY,,}/cryptop-zeek"
+          # deps/zeek under the repo's namespace: reads as a build dependency,
+          # not a shipped binary.
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}/deps/zeek"
           tag="$(git -C vendor/zeek rev-parse HEAD)"
           echo "repo=$repo" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
