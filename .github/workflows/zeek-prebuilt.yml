@@ -3,7 +3,14 @@ name: zeek-prebuilt
 # Pipeline A (specs/prebuilt-zeek-ci.md): build the vendored Zeek static
 # library once per pinned submodule commit and publish the bundle as an
 # image on GHCR, so application CI never rebuilds Zeek from source.
+#
+# The job itself is the only bundle builder/pusher: it triggers autonomously
+# on master pushes when the image for the current submodule sha does not
+# exist yet (early exit otherwise), and stays callable for manual priming
+# and for the ci.yml fallback dispatch on other branches.
 on:
+  push:
+    branches: [master]
   workflow_dispatch:
   workflow_call:
 
@@ -25,22 +32,45 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Check whether an image for this submodule sha exists
+        id: meta
+        run: |
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}/cryptop-zeek"
+          tag="$(git -C vendor/zeek rev-parse HEAD)"
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if docker manifest inspect "$repo:$tag" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.meta.outputs.exists == 'true'
+        run: echo "Bundle image already present for sha ${{ steps.meta.outputs.tag }}; skipping build"
       - name: Install Zeek build dependencies
+        if: steps.meta.outputs.exists == 'false'
         run: sudo apt-get update && sudo apt-get install -y cmake flex bison libfl-dev libpcap-dev libssl-dev zlib1g-dev ninja-build ccache libmaxminddb-dev
       # Same build.rs invocation, same cmake flags, same ccache key family as
       # the source-build fallback in ci.yml, so a warm cache cross-feeds.
       - uses: actions/cache@v4
+        if: steps.meta.outputs.exists == 'false'
         with:
           path: ~/.cache/ccache
           key: ccache-embedded-zeek-${{ github.sha }}
           restore-keys: ccache-embedded-zeek-
       - uses: Swatinem/rust-cache@v2
+        if: steps.meta.outputs.exists == 'false'
         with:
           key: embedded-zeek-bundle
       - name: Build Zeek static library via build.rs
+        if: steps.meta.outputs.exists == 'false'
         run: cargo build --features embedded-zeek --lib
       - name: Stage bundle
+        if: steps.meta.outputs.exists == 'false'
         run: |
           out="$(dirname "$(find target/debug/build -name zeek-deps.ld -path '*cryptotop*' | head -1)")"
           test -n "$out"
@@ -50,17 +80,8 @@ jobs:
           rsync -aH --include='*/' --include='*.a' --exclude='*' "$out/build/" bundle/build/
           cp -r "$out/zeek-install" bundle/
           du -sh bundle
-      - name: Compute image name and tag
-        id: meta
-        run: |
-          echo "repo=ghcr.io/${GITHUB_REPOSITORY,,}/cryptop-zeek" >> "$GITHUB_OUTPUT"
-          echo "tag=$(git -C vendor/zeek rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
       - uses: docker/build-push-action@v6
+        if: steps.meta.outputs.exists == 'false'
         with:
           context: .
           file: .github/zeek-bundle.Dockerfile
