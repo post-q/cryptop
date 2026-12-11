@@ -3,7 +3,7 @@
 
 use std::fs::{File, Metadata};
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Notice {
@@ -46,6 +46,13 @@ impl LogReader {
             pending: Vec::new(),
             id: None,
         }
+    }
+
+    /// A reader for the `ssh.log` sibling of a log path, when the file
+    /// exists in the same directory.
+    pub fn sibling_ssh(ssl_log: &Path) -> Option<LogReader> {
+        let ssh = ssl_log.with_file_name("ssh.log");
+        ssh.is_file().then(|| LogReader::new(ssh))
     }
 
     pub fn poll(&mut self) -> io::Result<Poll> {

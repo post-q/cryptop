@@ -1207,3 +1207,107 @@ fn mouse_click_selects_clicked_row() {
     // Clicking below the last row is ignored too.
     assert!(!a.on_key(Key::Click(5 + 10), 20));
 }
+
+// --- SSH ---
+
+const SSH_REC: &str = r#"{"ts":1730000009.0,"uid":"s","id.orig_h":"10.0.0.1","id.orig_p":40000,"id.resp_h":"192.168.1.20","id.resp_p":22,"version":2,"auth_success":true,"auth_attempts":1,"direction":"INBOUND","client":"SSH-2.0-OpenSSH_10.0p2","server":"SSH-2.0-OpenSSH_9.9p2","cipher_alg":"chacha20-poly1305@openssh.com","mac_alg":"umac-64-etm@openssh.com","compression_alg":"none","kex_alg":"mlkem768x25519-sha256","host_key_alg":"ssh-ed25519","host_key_fingerprint":"SHA256:1fuSJrznZLvfm04nMDNfWf6n9x+sWxpZ"}
+"#;
+
+fn ssh_setup(tag: &str) -> TempLog {
+    let t = TempLog::new(tag);
+    t.reset(&rec(
+        1_730_000_000.0,
+        "a.b",
+        "TLSv13",
+        "C",
+        Some("X25519MLKEM768"),
+        false,
+    ));
+    fs::write(t.dir.join("ssh.log"), SSH_REC).unwrap();
+    t
+}
+
+#[test]
+fn ssh_sibling_log_is_tailed() {
+    let t = ssh_setup("ssh-sib");
+    let mut a = started(&t);
+    let v = view(&mut a);
+    assert_eq!(v.total, 2);
+    let cells = row_of(&v, "192.168.1.20");
+    assert_eq!(cells[1], "SSH");
+    assert_eq!(cells[2], "mlkem768x25519-sha256");
+    // The cipher cell is cut to its column, ending in `...`.
+    assert!(cells[3].starts_with("chacha20-poly1305") && cells[3].ends_with("..."));
+}
+
+#[test]
+fn ssh_rows_are_kept_by_kx_filters_and_dropped_by_tls_filters() {
+    let t = ssh_setup("ssh-filt");
+    let mut a = started(&t);
+
+    // 1 press: hybrid. Both rows are hybrid, so both stay.
+    a.on_key(Key::Filter, 10);
+    assert_eq!(view(&mut a).total, 2);
+
+    // Back to all (7 more presses from hybrid), then 4 more: tls 1.3.
+    // The SSH row is TLS-specific-filter invisible.
+    for _ in 0..7 {
+        a.on_key(Key::Filter, 10);
+    }
+    for _ in 0..4 {
+        a.on_key(Key::Filter, 10);
+    }
+    let v = view(&mut a);
+    assert_eq!(v.total, 1);
+    assert_eq!(texts(&v)[0][0], "a.b");
+}
+
+#[test]
+fn masking_leaves_addresses_and_masks_hostnames() {
+    let t = ssh_setup("ssh-mask");
+    let mut a = started(&t);
+    a.on_key(Key::Mask, 10);
+    let v = view(&mut a);
+    let domains: Vec<String> = v.rows.iter().map(|r| r.cells[0].text.clone()).collect();
+
+    assert!(domains.contains(&"192.168.1.20".to_string()));
+    assert!(
+        !domains.contains(&"a.b".to_string()),
+        "hostname should be masked: {domains:?}"
+    );
+}
+
+#[test]
+fn ssh_modal_shows_record_facts() {
+    let t = ssh_setup("ssh-modal");
+    let mut a = started(&t);
+    a.on_key(Key::Space, 10);
+    let v = view(&mut a);
+    let sections = v.modal.as_ref().expect("modal open");
+
+    let find = |title: &str, label: &str| -> String {
+        let section = sections
+            .iter()
+            .find(|s| s.title == title)
+            .unwrap_or_else(|| panic!("no section {title}"));
+        section
+            .rows
+            .iter()
+            .find(|r| r.label == label)
+            .unwrap_or_else(|| panic!("no row {label}"))
+            .value
+            .clone()
+    };
+
+    assert_eq!(find("Connection", "Host"), "192.168.1.20");
+    assert_eq!(find("Connection", "Protocol"), "SSH");
+    assert_eq!(find("Connection", "Client version"), "SSH-2.0-OpenSSH_10.0p2");
+    assert_eq!(find("Connection", "Server version"), "SSH-2.0-OpenSSH_9.9p2");
+    assert_eq!(find("Cryptography", "Key exchange"), "mlkem768x25519-sha256");
+    assert_eq!(find("Cryptography", "Classification"), "hybrid");
+    assert_eq!(find("Cryptography", "MAC"), "umac-64-etm@openssh.com");
+    assert_eq!(find("Cryptography", "Compression"), "none");
+    assert_eq!(find("Cryptography", "Host key"), "ssh-ed25519 SHA256:1fuSJrznZLvfm04nMDNfWf6n9x+sWxpZ");
+    assert_eq!(find("Observations", "Direction"), "INBOUND");
+    assert_eq!(find("Observations", "Auth"), "success (1 attempt)");
+}

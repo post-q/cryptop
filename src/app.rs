@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use crate::reader::{LogReader, Notice};
-use crate::record;
+use crate::record::{self};
 use crate::view::{
     self, ACCENT, AMBER, BORDER, Cell, Distribution, MINT, MUTED, RED, RowView, TEXT, ViewModel,
 };
@@ -84,6 +84,7 @@ impl Filter {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct RowKey {
     domain: String,
+    proto: record::Proto,
     tls: String,
     kx: String,
     cipher: String,
@@ -93,10 +94,15 @@ struct RowKey {
 struct RowState {
     conns: u64,
     last_seen: f64,
+    /// The selected row's modal extras; SSH rows only.
+    ssh: Option<record::SshDetail>,
 }
 
 pub struct App {
     reader: Option<LogReader>,
+    /// Optional sibling `ssh.log` tailing next to `reader`; `None` in
+    /// sensor mode or when the file does not exist.
+    ssh_reader: Option<LogReader>,
     /// Set when the app runs an in-process zeek capture instead of a log
     /// file; `reader` is None then.
     sensor: Option<Box<dyn SensorSource>>,
@@ -140,7 +146,8 @@ impl App {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| log.display().to_string());
         App {
-            reader: Some(LogReader::new(log)),
+            reader: Some(LogReader::new(log.clone())),
+            ssh_reader: LogReader::sibling_ssh(&log),
             sensor: None,
             log_display,
             interval,
@@ -164,6 +171,7 @@ impl App {
         let log_display = sensor.display();
         let mut app = App {
             reader: None,
+            ssh_reader: None,
             sensor: Some(sensor),
             log_display,
             interval,
@@ -188,9 +196,10 @@ impl App {
     /// Read newly observed connections. Returns true when anything on
     /// screen changed.
     pub fn poll(&mut self) -> bool {
-        let (lines, observations, notice);
+        let (lines, ssh_lines, observations, notice);
         if let Some(sensor) = self.sensor.as_mut() {
             lines = Vec::new();
+            ssh_lines = Vec::new();
             observations = sensor.drain();
             notice = sensor.notice();
         } else {
@@ -199,6 +208,13 @@ impl App {
                 Err(_) => return false,
             };
             lines = poll.lines;
+            ssh_lines = match self.ssh_reader.as_mut() {
+                Some(ssh) => match ssh.poll() {
+                    Ok(poll) => poll.lines,
+                    Err(_) => Vec::new(),
+                },
+                None => Vec::new(),
+            };
             observations = Vec::new();
             notice = poll.notice.as_ref().map(Notice::text);
         }
@@ -209,6 +225,12 @@ impl App {
         let mut added = false;
         for line in &lines {
             if let Some(observation) = record::parse(line) {
+                changed = true;
+                added |= self.ingest(observation);
+            }
+        }
+        for line in &ssh_lines {
+            if let Some(observation) = record::parse_ssh(line) {
                 changed = true;
                 added |= self.ingest(observation);
             }
@@ -234,6 +256,7 @@ impl App {
         };
         let key = RowKey {
             domain,
+            proto: observation.proto,
             tls: observation.tls,
             kx: observation.kx,
             cipher: observation.cipher,
@@ -241,10 +264,14 @@ impl App {
         let state = self.map.entry(key).or_insert(RowState {
             conns: 0,
             last_seen: observation.ts,
+            ssh: None,
         });
         state.conns += 1;
         if observation.ts > state.last_seen {
             state.last_seen = observation.ts;
+        }
+        if observation.ssh.is_some() {
+            state.ssh = observation.ssh;
         }
         true
     }
@@ -273,21 +300,23 @@ impl App {
         self.shown = self
             .sorted
             .iter()
-            .filter(|(key, _)| self.matches(&key.kx, &key.tls))
+            .filter(|(key, _)| self.matches(key.proto, &key.kx, &key.tls))
             .cloned()
             .collect();
     }
 
-    fn matches(&self, kx: &str, tls: &str) -> bool {
+    fn matches(&self, proto: record::Proto, kx: &str, tls: &str) -> bool {
         match self.filter {
             Filter::All => true,
             Filter::Hybrid => record::is_hybrid(kx),
             Filter::Classical => !record::is_hybrid(kx) && kx != "RESUMED" && kx != "UNKNOWN",
             Filter::Other => kx == "RESUMED" || kx == "UNKNOWN",
-            Filter::Tls13 => tls == "1.3",
-            Filter::Tls12 => tls == "1.2",
-            Filter::Legacy => tls_is_deprecated(tls),
-            Filter::NotTls13 => tls != "1.3",
+            // The TLS-version filters are TLS-specific; SSH rows only
+            // appear in the protocol-independent filters.
+            Filter::Tls13 => proto == record::Proto::Tls && tls == "1.3",
+            Filter::Tls12 => proto == record::Proto::Tls && tls == "1.2",
+            Filter::Legacy => proto == record::Proto::Tls && tls_is_deprecated(tls),
+            Filter::NotTls13 => proto == record::Proto::Tls && tls != "1.3",
         }
     }
 
@@ -445,7 +474,7 @@ impl App {
             .map(|(i, (key, state))| {
                 let selected = Some(i) == selected;
                 let domain = if masked {
-                    view::masked_domain(&key.domain)
+                    view::masked_value(&key.domain)
                 } else {
                     key.domain.clone()
                 };
@@ -646,6 +675,8 @@ fn kx_fg(kx: &str) -> crate::view::Rgb {
 fn tls_style(tls: &str) -> (crate::view::Rgb, bool) {
     match tls {
         "1.3" => (TEXT, false),
+        // A different protocol, not a TLS version.
+        "SSH" => (TEXT, false),
         "1.2" => (AMBER, false),
         "1.1" | "1.0" => (RED, false),
         t if t.starts_with("SSL") => (RED, true),
@@ -667,8 +698,12 @@ fn tls_is_deprecated(tls: &str) -> bool {
 fn modal_sections(masked: bool, key: &RowKey, state: &RowState) -> Vec<view::ModalSection> {
     use view::{Auth, ModalRow, ModalSection};
 
+    if key.proto == record::Proto::Ssh {
+        return ssh_modal_sections(masked, key, state);
+    }
+
     let domain = if masked {
-        view::masked_domain(&key.domain)
+        view::masked_value(&key.domain)
     } else {
         key.domain.clone()
     };
@@ -755,6 +790,96 @@ fn modal_sections(masked: bool, key: &RowKey, state: &RowState) -> Vec<view::Mod
             ],
         },
     ]
+}
+
+/// The modal's sections for an SSH row. Facts come from the record
+/// only; zeek's `-` means the field was absent, shown as `unknown`.
+fn ssh_modal_sections(masked: bool, key: &RowKey, state: &RowState) -> Vec<view::ModalSection> {
+    use view::{ModalRow, ModalSection};
+
+    let domain = if masked {
+        view::masked_value(&key.domain)
+    } else {
+        key.domain.clone()
+    };
+    let rows = |label: &str, value: String, fg: view::Rgb, bold: bool| ModalRow {
+        label: label.to_string(),
+        value,
+        fg,
+        bold,
+    };
+
+    let ssh = state.ssh.clone().unwrap_or_default();
+
+    let classify = |kx: &str| -> (&str, view::Rgb) {
+        if kx == "UNKNOWN" {
+            ("unknown", MUTED)
+        } else if record::is_hybrid(kx) {
+            ("hybrid", MINT)
+        } else {
+            ("classical", AMBER)
+        }
+    };
+    let (class, class_fg) = classify(&key.kx);
+    let host_key = if ssh.host_key_alg == "-" && ssh.host_key_fingerprint == "-" {
+        "unknown".to_string()
+    } else {
+        format!("{} {}", ssh.host_key_alg.trim(), ssh.host_key_fingerprint.trim())
+            .trim()
+            .to_string()
+    };
+    let auth = if ssh.auth_attempts > 0 {
+        let outcome = if ssh.auth_success { "success" } else { "failed" };
+        format!("{outcome} ({} attempt{})", ssh.auth_attempts, if ssh.auth_attempts == 1 { "" } else { "s" })
+    } else {
+        "unknown".to_string()
+    };
+    let direction = if ssh.direction == "-" {
+        "unknown".to_string()
+    } else {
+        ssh.direction.clone()
+    };
+
+    vec![
+        ModalSection {
+            title: "Connection".to_string(),
+            rows: vec![
+                rows("Host", domain, TEXT, false),
+                rows("Protocol", "SSH".to_string(), TEXT, false),
+                rows("Client version", ssh.client, TEXT, false),
+                rows("Server version", ssh.server, TEXT, false),
+            ],
+        },
+        ModalSection {
+            title: "Cryptography".to_string(),
+            rows: vec![
+                rows("Key exchange", key.kx.clone(), kx_fg(&key.kx), false),
+                rows("Classification", class.to_string(), class_fg, true),
+                rows("Symmetric cipher", key.cipher.clone(), TEXT, false),
+                rows("MAC", dash_unknown(&ssh.mac), TEXT, false),
+                rows("Compression", dash_unknown(&ssh.compression), TEXT, false),
+                rows("Host key", host_key, TEXT, false),
+            ],
+        },
+        ModalSection {
+            title: "Observations".to_string(),
+            rows: vec![
+                rows("Connections", state.conns.to_string(), TEXT, false),
+                rows("Last seen", view::format_ts(state.last_seen), TEXT, false),
+                rows("Direction", direction, TEXT, false),
+                rows("Auth", auth, TEXT, false),
+            ],
+        },
+    ]
+}
+
+/// zeek writes `-` for an absent string field.
+fn dash_unknown(value: &str) -> String {
+    if value == "-" {
+        "unknown".to_string()
+    } else {
+        value.to_string()
+    }
 }
 
 fn col_header_cells() -> Vec<Cell> {

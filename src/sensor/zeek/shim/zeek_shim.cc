@@ -196,6 +196,121 @@ std::vector<uint8_t> serialize(const zeek::threading::Field* const* fields,
     return out;
 }
 
+// v1 ssh record, little-endian:
+//   u8 magic 0xC2 | u8 flags (bit0 auth_success) | f64 ts
+//   | u16 auth_attempts
+//   | u16+bytes host | u16+bytes kex | u16+bytes cipher | u16+bytes mac
+//   | u16+bytes compression | u16+bytes direction | u16+bytes client
+//   | u16+bytes server | u16+bytes host_key_alg
+//   | u16+bytes host_key_fingerprint
+std::vector<uint8_t> serialize_ssh(const zeek::threading::Field* const* fields,
+                                   zeek::threading::Value** vals, int num_fields) {
+    struct StrOut {
+        bool set = false;
+        std::string text;
+    };
+    double ts = 0.0;
+    bool have_ts = false;
+    uint8_t flags = 0;
+    uint16_t attempts = 0;
+    StrOut host, kex, cipher, mac, compression, direction, client, server,
+        host_key_alg, host_key_fp;
+
+    auto store_string = [](StrOut& out, zeek::threading::Value* v) {
+        out.set = true;
+        if (v && v->present && v->val.string_val.data && v->val.string_val.length > 0)
+            out.text.assign(v->val.string_val.data,
+                            static_cast<size_t>(v->val.string_val.length));
+    };
+
+    for (int i = 0; i < num_fields; ++i) {
+        const auto* field = fields[i];
+        auto* v = vals[i];
+        if (! field || ! field->name)
+            continue;
+        const char* name = field->name;
+        if (std::strcmp(name, "ts") == 0) {
+            if (v && v->present && v->type == zeek::TYPE_TIME) {
+                ts = v->val.double_val;
+                have_ts = true;
+            }
+        } else if (std::strcmp(name, "id.resp_h") == 0) {
+            // Addresses arrive as TYPE_ADDR (addr_val), not rendered text.
+            if (v && v->present && v->type == zeek::TYPE_ADDR) {
+                const auto& addr = v->val.addr_val;
+                char buf[INET6_ADDRSTRLEN];
+                // IPFamily lives in the global namespace (net_util.h).
+                if (addr.family == ::IPv4)
+                    inet_ntop(AF_INET, &addr.in.in4, buf, sizeof(buf));
+                else
+                    inet_ntop(AF_INET6, &addr.in.in6, buf, sizeof(buf));
+                host.set = true;
+                host.text.assign(buf);
+            } else {
+                store_string(host, v);
+            }
+        } else if (std::strcmp(name, "kex_alg") == 0) {
+            store_string(kex, v);
+        } else if (std::strcmp(name, "cipher_alg") == 0) {
+            store_string(cipher, v);
+        } else if (std::strcmp(name, "mac_alg") == 0) {
+            store_string(mac, v);
+        } else if (std::strcmp(name, "compression_alg") == 0) {
+            store_string(compression, v);
+        } else if (std::strcmp(name, "direction") == 0) {
+            store_string(direction, v);
+        } else if (std::strcmp(name, "client") == 0) {
+            store_string(client, v);
+        } else if (std::strcmp(name, "server") == 0) {
+            store_string(server, v);
+        } else if (std::strcmp(name, "host_key_alg") == 0) {
+            store_string(host_key_alg, v);
+        } else if (std::strcmp(name, "host_key_fingerprint") == 0) {
+            store_string(host_key_fp, v);
+        } else if (std::strcmp(name, "auth_success") == 0) {
+            if (v && v->present && v->val.int_val)
+                flags |= 0x01;
+        } else if (std::strcmp(name, "auth_attempts") == 0) {
+            if (v && v->present && v->type == zeek::TYPE_COUNT)
+                attempts = static_cast<uint16_t>(v->val.uint_val);
+        }
+    }
+
+    if (! have_ts)
+        return {};
+
+    std::vector<uint8_t> out;
+    out.reserve(32 + 2 * (host.text.size() + kex.text.size() + cipher.text.size() +
+                          mac.text.size() + compression.text.size() + direction.text.size() +
+                          client.text.size() + server.text.size() + host_key_alg.text.size() +
+                          host_key_fp.text.size()));
+    auto push_u16 = [&out](uint16_t value) {
+        out.push_back(static_cast<uint8_t>(value & 0xFF));
+        out.push_back(static_cast<uint8_t>((value >> 8) & 0xFF));
+    };
+    auto push_str = [&out, &push_u16](const StrOut& s) {
+        push_u16(static_cast<uint16_t>(s.text.size()));
+        out.insert(out.end(), s.text.begin(), s.text.end());
+    };
+
+    out.push_back(0xC2);
+    out.push_back(flags);
+    const auto* ts_bytes = reinterpret_cast<const uint8_t*>(&ts);
+    out.insert(out.end(), ts_bytes, ts_bytes + sizeof(ts));
+    push_u16(attempts);
+    push_str(host);
+    push_str(kex);
+    push_str(cipher);
+    push_str(mac);
+    push_str(compression);
+    push_str(direction);
+    push_str(client);
+    push_str(server);
+    push_str(host_key_alg);
+    push_str(host_key_fp);
+    return out;
+}
+
 class ZkShimPlugin : public zeek::plugin::Plugin {
 public:
     zeek::plugin::Configuration Configure() override {
@@ -216,15 +331,24 @@ public:
                       const zeek::logging::WriterBackend::WriterInfo& info, int num_fields,
                       const zeek::threading::Field* const* fields,
                       zeek::threading::Value** vals) override {
-        if (getenv("CRYPTOPI_DEBUG"))
+        // CRYPTOPI_TRACE keeps the pty clean while CRYPTOPI_DEBUG only
+        // switches the capture source and leaves the default writers on.
+        if (getenv("CRYPTOPI_TRACE"))
             fprintf(stderr, "[dbg] HookLogWrite writer=%s path=%s fields=%d\n",
                     writer.c_str(), info.path ? info.path : "(null)", num_fields);
-        if (! info.path || std::strcmp(info.path, "ssl") != 0)
+        if (! info.path)
+            return true; // fall through (default writer discards it)
+        const bool ssl = std::strcmp(info.path, "ssl") == 0;
+        const bool ssh = std::strcmp(info.path, "ssh") == 0;
+        if (! ssl && ! ssh)
             return true; // other streams: fall through (default writer discards them)
-        auto record = serialize(fields, vals, num_fields);
+        auto record = ssl ? serialize(fields, vals, num_fields)
+                          : serialize_ssh(fields, vals, num_fields);
         if (! record.empty())
             globals().queue.push(std::move(record));
-        return false; // never write ssl.log to disk
+        // Debug mode keeps the default writers so ssl.log/ssh.log land on
+        // disk for inspection; release mode suppresses them entirely.
+        return getenv("CRYPTOPI_DEBUG") != nullptr;
     }
 };
 

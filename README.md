@@ -23,5 +23,5 @@ sudo zeek -i "$IFACE" -C LogAscii::use_json=T
 
 ```sh
 cargo install --path .
-cryptop -l /opt/zeek/logs/current/ssl.log -i 2   # defaults: ./ssl.log, 5s
+cryptop -l /opt/zeek/logs/current/ssl.log -i 2   # defaults: ./ssl.log, 5s; tails sibling ssh.log too
 ```

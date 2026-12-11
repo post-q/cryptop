@@ -516,6 +516,14 @@ pub fn cipher_parts(raw: &str) -> CipherParts {
     }
 }
 
+/// Masks hostnames; addresses (only digits and dots) are shown as-is.
+pub fn masked_value(value: &str) -> String {
+    if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return value.to_string();
+    }
+    masked_domain(value)
+}
+
 /// Replace a domain with a plausible fake one for `b` masking. The
 /// mapping is deterministic per domain: an FNV-1a hash of the name
 /// seeds the faker, so a domain keeps the same fake name across
