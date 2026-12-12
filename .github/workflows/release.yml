@@ -101,7 +101,10 @@ jobs:
               exit 1
             fi
           elif [ "${{ matrix.target }}" = "aarch64-apple-darwin" ]; then
-            export RUSTFLAGS="-L $(brew --prefix)/lib"
+            # The rust link must resolve ssl/crypto to the same openssl@3
+            # the zeek build used; brew's default /opt/homebrew/lib now
+            # carries openssl@4 and that mismatch would go unnoticed.
+            export RUSTFLAGS="-L $(brew --prefix openssl@3)/lib -L $(brew --prefix)/lib"
             if [ -d zeek-bundle-macos/build ]; then
               export CRYPTOPI_ZEEK_PREBUILT="$PWD/zeek-bundle-macos"
               cargo build --release --target "${{ matrix.target }}" --features embedded-zeek

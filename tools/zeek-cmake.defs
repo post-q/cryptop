@@ -17,6 +17,9 @@ BROKER_DISABLE_DOCS=ON
 DISABLE_PYTHON_BINDINGS=ON
 # spicy is required: base scripts unconditionally reference spicy-only
 # analyzer tags (Syslog_TCP, QUIC, LDAP, Redis, PostgreSQL)
+# zeekjs drags in libnode (v8/libuv), which is not part of the bundle link
+# set and breaks static mac builds; cryptop does not use it
+DISABLE_JAVASCRIPT=ON
 ZEEK_ENABLE_FUZZERS=OFF
 ENABLE_CLUSTER_BACKEND_ZEROMQ=OFF
 INSTALL_ZEEKCTL=OFF
