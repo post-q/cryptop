@@ -198,8 +198,7 @@ pub fn wait_started(sensor: &Sensor, timeout: Duration) -> i32 {
 
 /// Zeek's scripts tree, embedded at build time from the install the binary
 /// was linked against (source build or prebuilt bundle).
-static EMBEDDED_SCRIPTS: include_dir::Dir =
-    include_dir::include_dir!("$CRYPTOPI_ZEEK_SCRIPTS_SRC");
+static EMBEDDED_SCRIPTS: include_dir::Dir = include_dir::include_dir!("$CRYPTOPI_ZEEK_SCRIPTS_SRC");
 
 /// Scripts tree for the feature-built binary: extracted from the embedded
 /// tree into a per-process temp dir, so the binary is self-contained.
@@ -230,7 +229,10 @@ fn extract_rec(dir: &include_dir::Dir, base: &Path, depth: usize) {
                 extract_rec(sub, &base.join(name), depth + 1);
             }
             include_dir::DirEntry::File(file) => {
-                let name = file.path().file_name().expect("embedded file without a name");
+                let name = file
+                    .path()
+                    .file_name()
+                    .expect("embedded file without a name");
                 std::fs::write(base.join(name), file.contents())
                     .unwrap_or_else(|e| panic!("writing {}: {e}", base.join(name).display()));
             }

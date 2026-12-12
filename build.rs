@@ -300,7 +300,10 @@ fn copy_rec(src: &Path, dst: &Path, depth: usize) {
     }
     if meta.is_dir() {
         std::fs::create_dir_all(dst).expect("copy_tree: cannot create dir");
-        for entry in std::fs::read_dir(src).expect("copy_tree: unreadable dir").flatten() {
+        for entry in std::fs::read_dir(src)
+            .expect("copy_tree: unreadable dir")
+            .flatten()
+        {
             copy_rec(&entry.path(), &dst.join(entry.file_name()), depth + 1);
         }
     } else {
