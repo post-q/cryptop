@@ -1,8 +1,11 @@
 # Changelog
-## 0.7.16 - 2026-12-12
+## 0.7.17 - 2026-12-12
 
 ### Bug Fixes
 - Masking fakes raw IP destinations too
+
+### Miscellaneous Tasks
+- Release cryptotop version 0.7.16
 
 ### Other
 - Gate crates.io publish on the GitHub release
