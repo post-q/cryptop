@@ -130,7 +130,11 @@ jobs:
                 exit 1
               fi
               out=""
-              for d in target/${{ matrix.target }}/release/build/cryptotop-*/out; do
+              # Cargo's build-script dir is cryptotop/<hash>/out on newer
+              # cargo (runners) and cryptotop-<hash>/out on older ones; a
+              # glob miss stays literal and the loop keeps out empty.
+              for d in target/${{ matrix.target }}/release/build/cryptotop/*/out \
+                       target/${{ matrix.target }}/release/build/cryptotop-*/out; do
                 if [ -d "$d/zeek-install" ]; then out="$d"; fi
               done
               if [ -z "$out" ]; then
