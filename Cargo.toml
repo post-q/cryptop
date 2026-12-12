@@ -25,7 +25,7 @@ path = "src/main.rs"
 default = []
 # In-process Zeek capture: builds vendor/zeek as a static library and links
 # the FFI shim. Heavy build (cmake, flex, bison, libpcap, OpenSSL).
-embedded-zeek = []
+embedded-zeek = ["dep:include_dir"]
 
 [dependencies]
 ratatui = "0.30"
@@ -37,6 +37,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # Plausible fake domain names for `b` masking; rand must match fake's.
 fake = { version = "5.1", default-features = false, features = ["rand_core"] }
 rand = "0.10"
+# Zeek's scripts tree embedded into the binary (feature embedded-zeek).
+include_dir = { version = "0.7", optional = true }
 
 [build-dependencies]
 cc = "1"

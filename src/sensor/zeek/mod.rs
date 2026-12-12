@@ -196,12 +196,45 @@ pub fn wait_started(sensor: &Sensor, timeout: Duration) -> i32 {
     }
 }
 
-/// Default scripts tree for the feature-built binary: the install produced
-/// at build time (overridable with CRYPTOPI_ZEEK_SCRIPTS at runtime).
+/// Zeek's scripts tree, embedded at build time from the install the binary
+/// was linked against (source build or prebuilt bundle).
+static EMBEDDED_SCRIPTS: include_dir::Dir =
+    include_dir::include_dir!("$CRYPTOPI_ZEEK_SCRIPTS_SRC");
+
+/// Scripts tree for the feature-built binary: extracted from the embedded
+/// tree into a per-process temp dir, so the binary is self-contained.
+/// CRYPTOPI_ZEEK_SCRIPTS points at an external tree and skips extraction.
 pub fn scripts_dir() -> PathBuf {
-    match std::env::var("CRYPTOPI_ZEEK_SCRIPTS") {
-        Ok(dir) => PathBuf::from(dir),
-        Err(_) => PathBuf::from(env!("CRYPTOPI_ZEEK_SCRIPTS_DEFAULT")),
+    if let Ok(dir) = std::env::var("CRYPTOPI_ZEEK_SCRIPTS") {
+        return PathBuf::from(dir);
+    }
+    let target = std::env::temp_dir().join(format!("cryptop-zeek-scripts-{}", std::process::id()));
+    extract(&EMBEDDED_SCRIPTS, &target);
+    target
+}
+
+fn extract(dir: &include_dir::Dir, base: &Path) {
+    // Remove stale leftovers from a previous run of the same pid or a
+    // different binary version sharing the pid.
+    let _ = std::fs::remove_dir_all(base);
+    extract_rec(dir, base, 0);
+}
+
+fn extract_rec(dir: &include_dir::Dir, base: &Path, depth: usize) {
+    assert!(depth < 16, "extract: embedded tree deeper than 16 levels");
+    std::fs::create_dir_all(base).unwrap_or_else(|e| panic!("creating {}: {e}", base.display()));
+    for entry in dir.entries() {
+        match entry {
+            include_dir::DirEntry::Dir(sub) => {
+                let name = sub.path().file_name().expect("embedded dir without a name");
+                extract_rec(sub, &base.join(name), depth + 1);
+            }
+            include_dir::DirEntry::File(file) => {
+                let name = file.path().file_name().expect("embedded file without a name");
+                std::fs::write(base.join(name), file.contents())
+                    .unwrap_or_else(|e| panic!("writing {}: {e}", base.join(name).display()));
+            }
+        }
     }
 }
 
@@ -224,6 +257,37 @@ mod tests {
     fn rejects_missing_interface() {
         let err = check_interface("definitely-not-an-iface").unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn extracts_embedded_scripts() {
+        // The extraction target is only about the final layout; CRYPTOPI
+        // never runs against it directly. Assert zeek's entry script and
+        // the tree size are there.
+        let dir = std::env::temp_dir().join("cryptop-zeek-scripts-test-extract");
+        extract(&EMBEDDED_SCRIPTS, &dir);
+        assert!(dir.join("base/init-bare.zeek").is_file());
+        assert!(dir.join("base/frameworks/logging/main.zeek").is_file());
+        let count = walkdir(&dir, 0);
+        assert!(count > 600, "only {count} script files extracted");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn walkdir(dir: &Path, depth: usize) -> usize {
+        if depth > 8 {
+            return 0;
+        }
+        let mut n = 0;
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for e in entries.flatten() {
+                if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                    n += walkdir(&e.path(), depth + 1);
+                } else {
+                    n += 1;
+                }
+            }
+        }
+        n
     }
 
     #[test]

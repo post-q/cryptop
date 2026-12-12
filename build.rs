@@ -124,9 +124,14 @@ fn main() {
     // The static archive is named libzeek_lib.a (target name zeek_lib).
     let libzeek = find_archive(&build_dir, "libzeek_lib.a")
         .expect("libzeek_lib.a was not built; check the cmake build log");
-    let scripts_dir = install_dir.join("share/zeek");
+    // The installed tree carries a symlink to the btest data set
+    // (share/zeek/tests), which include_dir cannot embed; the embedded
+    // tree is a symlink-free copy staged in OUT_DIR instead.
+    let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR is unset"));
+    let scripts_dir = out_dir.join("zeek-scripts");
+    copy_tree(&install_dir.join("share/zeek"), &scripts_dir);
     println!(
-        "cargo:rustc-env=CRYPTOPI_ZEEK_SCRIPTS_DEFAULT={}",
+        "cargo:rustc-env=CRYPTOPI_ZEEK_SCRIPTS_SRC={}",
         scripts_dir.display()
     );
 
@@ -277,5 +282,28 @@ fn walk(dir: &Path, f: &mut impl FnMut(&Path)) {
         } else {
             f(&path);
         }
+    }
+}
+
+/// Copy `src` to `dst` recursively, skipping symlinks (include_dir cannot
+/// embed them and zeek's tests symlink to the btest data set anyway).
+fn copy_tree(src: &Path, dst: &Path) {
+    let _ = std::fs::remove_dir_all(dst);
+    copy_rec(src, dst, 0);
+}
+
+fn copy_rec(src: &Path, dst: &Path, depth: usize) {
+    assert!(depth < 16, "copy_tree: tree is deeper than 16 levels");
+    let meta = std::fs::symlink_metadata(src).expect("copy_tree: unreadable source");
+    if meta.file_type().is_symlink() {
+        return;
+    }
+    if meta.is_dir() {
+        std::fs::create_dir_all(dst).expect("copy_tree: cannot create dir");
+        for entry in std::fs::read_dir(src).expect("copy_tree: unreadable dir").flatten() {
+            copy_rec(&entry.path(), &dst.join(entry.file_name()), depth + 1);
+        }
+    } else {
+        std::fs::copy(src, dst).expect("copy_tree: cannot copy file");
     }
 }
