@@ -1,6 +1,9 @@
 # Changelog
 ## 0.7.13 - 2026-12-12
 
+### Miscellaneous Tasks
+- Release cryptotop version 0.7.13
+
 ### Styling
 - Cargo fmt
 
