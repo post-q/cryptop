@@ -25,3 +25,14 @@ sudo zeek -i "$IFACE" -C LogAscii::use_json=T
 cargo install --path .
 cryptop -l /opt/zeek/logs/current/ssl.log -i 2   # defaults: ./ssl.log, 5s; tails sibling ssh.log too
 ```
+
+## License
+
+cryptop is licensed under the European Union Public Licence,
+Version 1.2 (EUPL-1.2).
+
+### Third-party software
+
+cryptop uses network telemetry provided by [Zeek](https://zeek.org/),
+an independent open-source project licensed under the
+[BSD 3-Clause License](https://github.com/zeek/zeek/blob/master/COPYING).
