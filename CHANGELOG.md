@@ -1,8 +1,16 @@
 # Changelog
+## 0.7.7 - 2026-12-12
+
+### Bug Fixes
+- Link the zeek bundle on Apple ld64
+
 ## 0.7.6 - 2026-12-11
 
 ### Bug Fixes
 - Build the zeek shim on macOS
+
+### Miscellaneous Tasks
+- Release cryptotop version 0.7.6
 
 ## 0.7.5 - 2026-12-11
 
