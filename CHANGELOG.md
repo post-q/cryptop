@@ -1,4 +1,9 @@
 # Changelog
+## 0.7.11 - 2026-12-12
+
+### Bug Fixes
+- Embed the zeek scripts tree in the binary
+
 ## 0.7.10 - 2026-12-12
 
 ### Bug Fixes
