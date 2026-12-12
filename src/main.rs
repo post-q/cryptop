@@ -65,6 +65,15 @@ fn main() -> ExitCode {
         libc::signal(libc::SIGTERM, handler as libc::sighandler_t);
         libc::signal(libc::SIGINT, handler as libc::sighandler_t);
     }
+    #[cfg(feature = "stats")]
+    let stats_enabled = std::env::var_os("CRYPTOPI_STATS").is_some();
+    #[cfg(feature = "stats")]
+    let stats_started = Instant::now();
+    #[cfg(feature = "stats")]
+    let (mut prev_total, mut prev_dropped) = (
+        cryptop::sensor::zeek::ffi::records_total(),
+        cryptop::sensor::zeek::ffi::dropped(),
+    );
     let mut deadline = Instant::now() + interval;
     // For double-click detection: last left click's position and time.
     let mut last_click: Option<((u16, u16), Instant)> = None;
@@ -146,9 +155,26 @@ fn main() -> ExitCode {
             }
         }
 
+        // Drain and ingest run on every loop iteration (the event poll
+        // below caps the iteration at 250 ms): the shim queue is bounded
+        // and would overflow with one zeek log burst between render
+        // ticks.
+        dirty |= app.poll();
         if Instant::now() >= deadline {
             deadline = Instant::now() + interval;
-            dirty |= app.poll();
+            #[cfg(feature = "stats")]
+            if stats_enabled {
+                let total = cryptop::sensor::zeek::ffi::records_total();
+                let dropped = cryptop::sensor::zeek::ffi::dropped();
+                eprintln!(
+                    "stats up={:.0} records={} dropped={}",
+                    stats_started.elapsed().as_secs_f64(),
+                    total - prev_total,
+                    dropped - prev_dropped
+                );
+                prev_total = total;
+                prev_dropped = dropped;
+            }
         }
     }
 

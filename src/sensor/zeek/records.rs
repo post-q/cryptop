@@ -216,6 +216,7 @@ pub fn into_observation(raw: Raw) -> Observation {
 mod tests {
     use super::*;
 
+    #[allow(clippy::too_many_arguments)]
     fn encode(
         resumed: bool,
         established: bool,

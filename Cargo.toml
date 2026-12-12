@@ -26,6 +26,10 @@ default = []
 # In-process Zeek capture: builds vendor/zeek as a static library and links
 # the FFI shim. Heavy build (cmake, flex, bison, libpcap, OpenSSL).
 embedded-zeek = ["dep:include_dir"]
+# Bench instrumentation: `CRYPTOPI_STATS=1` prints one `stats up=… records=…
+# dropped=…` line to stderr per poll tick (see tools/smoke/bench.sh). Needs
+# the embedded sensor: the counters live in the shim queue.
+stats = ["embedded-zeek"]
 
 [dependencies]
 ratatui = "0.30"

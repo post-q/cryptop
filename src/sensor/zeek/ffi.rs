@@ -18,6 +18,8 @@ unsafe extern "C" {
     fn cryptop_zeek_status() -> c_int;
     fn cryptop_zeek_error(buf: *mut c_char, cap: c_int);
     fn cryptop_zeek_dropped() -> u64;
+    #[cfg(feature = "stats")]
+    fn cryptop_zeek_records_total() -> u64;
 }
 
 /// The shim's error message buffer; 512 bytes is ample.
@@ -70,6 +72,13 @@ pub fn error() -> String {
 
 pub fn dropped() -> u64 {
     unsafe { cryptop_zeek_dropped() }
+}
+
+/// Records that ever entered the shim queue; the stats feature reads its
+/// delta per poll tick as ingest throughput. Bench-only (`stats` feature).
+#[cfg(feature = "stats")]
+pub fn records_total() -> u64 {
+    unsafe { cryptop_zeek_records_total() }
 }
 
 // Probe socket for the privilege pre-check, provided by the shim.

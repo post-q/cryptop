@@ -13,6 +13,7 @@
 //   int32_t  cryptop_zeek_status(void)                      -> Status code
 //   void     cryptop_zeek_error(char* buf, int32_t cap)
 //   uint64_t cryptop_zeek_dropped(void)
+//   uint64_t cryptop_zeek_records_total(void)  (stats feature)
 //
 // Thread contract: only the zeek thread may touch zeek globals after start.
 // stop() is a flag; a registered no-count IOSource on the zeek thread sees
@@ -54,8 +55,13 @@ namespace cryptop {
 struct RecordQueue {
     std::mutex mutex;
     std::deque<std::vector<uint8_t>> records;
-    size_t capacity = 8192;
+    // Zeek flushes ssl.log lines in bursts far larger than a poll gap at
+    // high load; 64k records (~7 MB at ~100 B each) absorbs the burst.
+    size_t capacity = 65536;
     std::atomic<uint64_t> dropped{0};
+    // Records that ever entered the queue; the stats feature
+    // (cryptop_zeek_records_total) reads its delta as ingest throughput.
+    std::atomic<uint64_t> total{0};
 
     void push(std::vector<uint8_t> record) {
         std::lock_guard<std::mutex> lock(mutex);
@@ -64,6 +70,7 @@ struct RecordQueue {
             dropped.fetch_add(1, std::memory_order_relaxed);
         }
         records.push_back(std::move(record));
+        total.fetch_add(1, std::memory_order_relaxed);
     }
 
     bool pop(uint8_t* buf, int32_t cap, int32_t* len) {
@@ -512,6 +519,9 @@ void cryptop_zeek_error(char* buf, int32_t cap) {
 
 uint64_t cryptop_zeek_dropped(void) {
     return cryptop::globals().queue.dropped.load(std::memory_order_relaxed);
+}
+uint64_t cryptop_zeek_records_total(void) {
+    return cryptop::globals().queue.total.load(std::memory_order_relaxed);
 }
 
 // Privilege probe: open a raw capture device, closed immediately. Called

@@ -19,6 +19,9 @@ RUN apt-get update \
       openssh-server \
       openssh-client \
       sshpass \
+      tcpreplay \
+      tcpdump \
+      iproute2 \
       libmaxminddb0 \
       libdbus-1-3 \
       libibverbs1 \
