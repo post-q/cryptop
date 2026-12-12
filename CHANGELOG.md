@@ -4,6 +4,9 @@
 ### Features
 - SRC column with full-IP view for the selected row, htop-style text filter
 
+### Miscellaneous Tasks
+- Release cryptotop version 0.7.15
+
 ## 0.7.14 - 2026-12-12
 
 ### Bug Fixes
