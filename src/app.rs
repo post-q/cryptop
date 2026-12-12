@@ -496,7 +496,7 @@ impl App {
             .map(|(i, (key, state))| {
                 let selected = Some(i) == selected;
                 let domain = if masked {
-                    view::masked_value(&key.domain)
+                    view::masked_domain(&key.domain)
                 } else {
                     key.domain.clone()
                 };
@@ -744,7 +744,7 @@ fn modal_sections(masked: bool, key: &RowKey, state: &RowState) -> Vec<view::Mod
     }
 
     let domain = if masked {
-        view::masked_value(&key.domain)
+        view::masked_domain(&key.domain)
     } else {
         key.domain.clone()
     };
@@ -840,7 +840,7 @@ fn ssh_modal_sections(masked: bool, key: &RowKey, state: &RowState) -> Vec<view:
     use view::{ModalRow, ModalSection};
 
     let domain = if masked {
-        view::masked_value(&key.domain)
+        view::masked_domain(&key.domain)
     } else {
         key.domain.clone()
     };

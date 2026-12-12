@@ -1359,16 +1359,17 @@ fn filter_applies_to_ssh_rows_too() {
 }
 
 #[test]
-fn masking_leaves_addresses_and_masks_hostnames() {
+fn masking_masks_addresses_and_hostnames() {
     let t = ssh_setup("ssh-mask");
     let mut a = started(&t);
     a.on_key(Key::Mask, 10);
     let v = view(&mut a);
     let dests: Vec<String> = v.rows.iter().map(|r| r.cells[1].text.clone()).collect();
 
-    // The SSH DEST address is shown as-is; the TLS DEST hostname is
-    // masked.
-    assert!(dests.contains(&"192.168.1.20".to_string()));
+    // Both the SSH DEST address and the TLS DEST hostname become fake
+    // domains; the real values are gone.
+    assert!(!dests.contains(&"192.168.1.20".to_string()));
+    assert!(dests.contains(&cryptop::view::masked_domain("192.168.1.20")));
     assert!(
         !dests.contains(&"a.b".to_string()),
         "hostname should be masked: {dests:?}"
