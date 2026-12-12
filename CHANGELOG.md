@@ -1,8 +1,16 @@
 # Changelog
+## 0.7.10 - 2026-12-12
+
+### Bug Fixes
+- Find the zeek install dir across cargo build-script layouts
+
 ## 0.7.9 - 2026-12-12
 
 ### Bug Fixes
 - Disable redis backend and kerberos analyzer in the zeek build
+
+### Miscellaneous Tasks
+- Release cryptotop version 0.7.9
 
 ## 0.7.8 - 2026-12-12
 
