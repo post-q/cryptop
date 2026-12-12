@@ -1,4 +1,9 @@
 # Changelog
+## 0.7.14 - 2026-12-12
+
+### Bug Fixes
+- Drop ssh geo-data load from the embedded site config
+
 ## 0.7.13 - 2026-12-12
 
 ### Miscellaneous Tasks
