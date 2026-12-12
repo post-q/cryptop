@@ -11,6 +11,9 @@ pub enum Proto {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Observation {
     pub ts: f64,
+    /// `id.orig_h`, shown exactly as Zeek recorded it; `None` when
+    /// missing or empty.
+    pub src: Option<String>,
     /// ASCII-lowercased server name (TLS) or `id.resp_h` address (SSH);
     /// `None` when missing or empty.
     pub domain: Option<String>,
@@ -44,6 +47,7 @@ pub fn parse(line: &str) -> Option<Observation> {
 
     Some(observation_from_parts(
         ts,
+        object.get("id.orig_h").and_then(Value::as_str),
         object.get("server_name").and_then(Value::as_str),
         object.get("version").and_then(Value::as_str),
         object.get("cipher").and_then(Value::as_str),
@@ -80,6 +84,7 @@ pub fn parse_ssh(line: &str) -> Option<Observation> {
     };
     Some(observation_from_ssh_parts(
         ts,
+        object.get("id.orig_h").and_then(Value::as_str),
         object.get("id.resp_h").and_then(Value::as_str),
         object.get("kex_alg").and_then(Value::as_str),
         object.get("cipher_alg").and_then(Value::as_str),
@@ -96,12 +101,14 @@ fn text(value: Option<&Value>) -> String {
 /// domain, TLS version and KX identically.
 pub fn observation_from_parts(
     ts: f64,
+    src: Option<&str>,
     server_name: Option<&str>,
     version: Option<&str>,
     cipher: Option<&str>,
     curve: Option<&str>,
     resumed: bool,
 ) -> Observation {
+    let src = verbatim_src(src);
     let domain = server_name
         .map(str::to_ascii_lowercase)
         .filter(|d| !d.is_empty());
@@ -119,6 +126,7 @@ pub fn observation_from_parts(
 
     Observation {
         ts,
+        src,
         domain,
         proto: Proto::Tls,
         tls,
@@ -132,11 +140,13 @@ pub fn observation_from_parts(
 /// by the JSON log parser and the embedded-zeek decoder.
 pub fn observation_from_ssh_parts(
     ts: f64,
+    src: Option<&str>,
     host: Option<&str>,
     kex: Option<&str>,
     cipher: Option<&str>,
     ssh: SshDetail,
 ) -> Observation {
+    let src = verbatim_src(src);
     let domain = host.map(str::to_ascii_lowercase).filter(|d| !d.is_empty());
     let kx = kex
         .filter(|k| !k.is_empty())
@@ -145,6 +155,7 @@ pub fn observation_from_ssh_parts(
     let cipher = cipher.filter(|c| !c.is_empty()).unwrap_or("?").to_string();
     Observation {
         ts,
+        src,
         domain,
         proto: Proto::Ssh,
         tls: "SSH".to_string(),
@@ -152,6 +163,12 @@ pub fn observation_from_ssh_parts(
         cipher,
         ssh: Some(ssh),
     }
+}
+
+/// `id.orig_h`, shown exactly as Zeek recorded it; `None` when missing
+/// or empty.
+fn verbatim_src(src: Option<&str>) -> Option<String> {
+    src.filter(|s| !s.is_empty()).map(str::to_string)
 }
 
 /// `TLSv13` becomes `1.3`; other strings are shown as they are.

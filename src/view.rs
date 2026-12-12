@@ -11,6 +11,11 @@ use rand::{SeedableRng, rngs::StdRng};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
+/// Largest SRC column width. Every IPv4 fits, so the cap only bites
+/// on long IPv6 addresses, which are cut with a `...` suffix; without
+/// it a 39-character IPv6 would starve DEST and CIPHER.
+pub const SRC_MAX: usize = 19;
+
 pub const BG: Rgb = Rgb(0x11, 0x13, 0x18);
 pub const TEXT: Rgb = Rgb(0xCD, 0xD6, 0xE0);
 pub const MUTED: Rgb = Rgb(0x78, 0x83, 0x95);
@@ -68,49 +73,50 @@ pub struct RowView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Widths {
     pub indicator: usize,
-    pub domain: usize,
+    pub src: usize,
+    pub dest: usize,
     pub tls: usize,
     pub kx: usize,
     pub cipher: usize,
-    pub conns: usize,
     pub last_seen: usize,
-    /// Set when the terminal cannot fit DOMAIN and CIPHER at 6 columns
+    /// Set when the terminal cannot fit DEST and CIPHER at 6 columns
     /// each; the value is the minimum terminal width.
     pub too_narrow: Option<usize>,
 }
 
-/// Column widths from the terminal width and the longest KX label.
-/// DOMAIN is the dominant column, TLS/KX/CONNS/LAST SEEN stay compact,
-/// CIPHER adapts. One character of padding at each screen edge; the
-/// last terminal column is reserved for the scrollbar rail.
-pub fn widths(term: usize, longest_kx: usize) -> Widths {
+/// Column widths from the terminal width, the longest KX label and the
+/// longest SRC. SRC gets at least 13 and grows with the longest IP, up
+/// to [`SRC_MAX`]; DEST is the dominant column; TLS/KX/LAST SEEN stay
+/// compact; CIPHER adapts. One character of padding at each screen
+/// edge; the last terminal column is reserved for the scrollbar rail.
+pub fn widths(term: usize, longest_kx: usize, longest_src: usize) -> Widths {
     let indicator = 1;
-    let tls = 4;
-    let conns = 6;
+    let src = 13.max(longest_src).min(SRC_MAX);
     // The LAST SEEN header carries the sort arrow ("LAST SEEN ↓",
     // eleven characters), so the column is eleven wide and the
     // `HH:MM:SS` values never collide with the rail.
     let last_seen = 11;
+    let tls = 4;
     let kx = 16.max(longest_kx);
-    let fixed = indicator + tls + conns + last_seen + kx;
+    let fixed = indicator + src + tls + kx + last_seen;
     let gaps = 12; // six two-space gaps between the seven columns
     let edges = 2;
     let rail = 1;
     let spare = term.saturating_sub(fixed + gaps + edges + rail);
-    let domain = spare * 60 / 100;
-    let cipher = spare.saturating_sub(domain);
-    let too_narrow = if domain < 6 || cipher < 6 {
+    let dest = spare * 60 / 100;
+    let cipher = spare.saturating_sub(dest);
+    let too_narrow = if dest < 6 || cipher < 6 {
         Some(fixed + gaps + edges + rail + 12)
     } else {
         None
     };
     Widths {
         indicator,
-        domain,
+        src,
+        dest,
         tls,
         kx,
         cipher,
-        conns,
         last_seen,
         too_narrow,
     }

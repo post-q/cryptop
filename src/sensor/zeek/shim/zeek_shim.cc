@@ -126,10 +126,10 @@ public:
 
 std::vector<uint8_t> serialize(const zeek::threading::Field* const* fields,
                                zeek::threading::Value** vals, int num_fields) {
-    // v1 layout, little-endian:
+    // v2 layout, little-endian:
     //   u8 magic 0xC1 | u8 flags (bit0 resumed, bit1 established) | f64 ts
-    //   | u16+bytes server_name | u16+bytes version | u16+bytes cipher
-    //   | u16+bytes curve
+    //   | u16+bytes orig_h | u16+bytes server_name | u16+bytes version
+    //   | u16+bytes cipher | u16+bytes curve
     struct StrOut {
         bool set = false;
         std::string text;
@@ -137,7 +137,7 @@ std::vector<uint8_t> serialize(const zeek::threading::Field* const* fields,
     double ts = 0.0;
     bool have_ts = false;
     uint8_t flags = 0;
-    StrOut server_name, version, cipher, curve;
+    StrOut orig_h, server_name, version, cipher, curve;
 
     auto store_string = [](StrOut& out, zeek::threading::Value* v) {
         out.set = true;
@@ -158,6 +158,21 @@ std::vector<uint8_t> serialize(const zeek::threading::Field* const* fields,
             if (v && v->present && v->type == zeek::TYPE_TIME) {
                 ts = v->val.double_val;
                 have_ts = true;
+            }
+        } else if (std::strcmp(name, "id.orig_h") == 0) {
+            // Addresses arrive as TYPE_ADDR (addr_val), not rendered
+            // text; render with inet_ntop like the SSH path.
+            if (v && v->present && v->type == zeek::TYPE_ADDR) {
+                const auto& addr = v->val.addr_val;
+                char buf[INET6_ADDRSTRLEN];
+                if (addr.family == ::IPv4)
+                    inet_ntop(AF_INET, &addr.in.in4, buf, sizeof(buf));
+                else
+                    inet_ntop(AF_INET6, &addr.in.in6, buf, sizeof(buf));
+                orig_h.set = true;
+                orig_h.text.assign(buf);
+            } else {
+                store_string(orig_h, v);
             }
         } else if (std::strcmp(name, "server_name") == 0) {
             store_string(server_name, v);
@@ -180,8 +195,8 @@ std::vector<uint8_t> serialize(const zeek::threading::Field* const* fields,
         return {};
 
     std::vector<uint8_t> out;
-    out.reserve(17 + server_name.text.size() + version.text.size() + cipher.text.size() +
-                curve.text.size());
+    out.reserve(19 + orig_h.text.size() + server_name.text.size() +
+                version.text.size() + cipher.text.size() + curve.text.size());
     auto push_u16 = [&out](uint16_t value) {
         out.push_back(static_cast<uint8_t>(value & 0xFF));
         out.push_back(static_cast<uint8_t>((value >> 8) & 0xFF));
@@ -195,6 +210,7 @@ std::vector<uint8_t> serialize(const zeek::threading::Field* const* fields,
     out.push_back(flags);
     const auto* ts_bytes = reinterpret_cast<const uint8_t*>(&ts);
     out.insert(out.end(), ts_bytes, ts_bytes + sizeof(ts));
+    push_str(orig_h);
     push_str(server_name);
     push_str(version);
     push_str(cipher);
@@ -202,10 +218,11 @@ std::vector<uint8_t> serialize(const zeek::threading::Field* const* fields,
     return out;
 }
 
-// v1 ssh record, little-endian:
+// v2 ssh record, little-endian:
 //   u8 magic 0xC2 | u8 flags (bit0 auth_success) | f64 ts
 //   | u16 auth_attempts
-//   | u16+bytes host | u16+bytes kex | u16+bytes cipher | u16+bytes mac
+//   | u16+bytes orig_h | u16+bytes host | u16+bytes kex
+//   | u16+bytes cipher | u16+bytes mac
 //   | u16+bytes compression | u16+bytes direction | u16+bytes client
 //   | u16+bytes server | u16+bytes host_key_alg
 //   | u16+bytes host_key_fingerprint
@@ -219,8 +236,8 @@ std::vector<uint8_t> serialize_ssh(const zeek::threading::Field* const* fields,
     bool have_ts = false;
     uint8_t flags = 0;
     uint16_t attempts = 0;
-    StrOut host, kex, cipher, mac, compression, direction, client, server,
-        host_key_alg, host_key_fp;
+    StrOut orig_h, host, kex, cipher, mac, compression, direction, client,
+        server, host_key_alg, host_key_fp;
 
     auto store_string = [](StrOut& out, zeek::threading::Value* v) {
         out.set = true;
@@ -239,6 +256,19 @@ std::vector<uint8_t> serialize_ssh(const zeek::threading::Field* const* fields,
             if (v && v->present && v->type == zeek::TYPE_TIME) {
                 ts = v->val.double_val;
                 have_ts = true;
+            }
+        } else if (std::strcmp(name, "id.orig_h") == 0) {
+            if (v && v->present && v->type == zeek::TYPE_ADDR) {
+                const auto& addr = v->val.addr_val;
+                char buf[INET6_ADDRSTRLEN];
+                if (addr.family == ::IPv4)
+                    inet_ntop(AF_INET, &addr.in.in4, buf, sizeof(buf));
+                else
+                    inet_ntop(AF_INET6, &addr.in.in6, buf, sizeof(buf));
+                orig_h.set = true;
+                orig_h.text.assign(buf);
+            } else {
+                store_string(orig_h, v);
             }
         } else if (std::strcmp(name, "id.resp_h") == 0) {
             // Addresses arrive as TYPE_ADDR (addr_val), not rendered text.
@@ -286,10 +316,10 @@ std::vector<uint8_t> serialize_ssh(const zeek::threading::Field* const* fields,
         return {};
 
     std::vector<uint8_t> out;
-    out.reserve(32 + 2 * (host.text.size() + kex.text.size() + cipher.text.size() +
-                          mac.text.size() + compression.text.size() + direction.text.size() +
-                          client.text.size() + server.text.size() + host_key_alg.text.size() +
-                          host_key_fp.text.size()));
+    out.reserve(34 + 2 * (orig_h.text.size() + host.text.size() + kex.text.size() +
+                          cipher.text.size() + mac.text.size() + compression.text.size() +
+                          direction.text.size() + client.text.size() + server.text.size() +
+                          host_key_alg.text.size() + host_key_fp.text.size()));
     auto push_u16 = [&out](uint16_t value) {
         out.push_back(static_cast<uint8_t>(value & 0xFF));
         out.push_back(static_cast<uint8_t>((value >> 8) & 0xFF));
@@ -304,6 +334,7 @@ std::vector<uint8_t> serialize_ssh(const zeek::threading::Field* const* fields,
     const auto* ts_bytes = reinterpret_cast<const uint8_t*>(&ts);
     out.insert(out.end(), ts_bytes, ts_bytes + sizeof(ts));
     push_u16(attempts);
+    push_str(orig_h);
     push_str(host);
     push_str(kex);
     push_str(cipher);

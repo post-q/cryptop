@@ -96,7 +96,7 @@ fn texts(vm: &ViewModel) -> Vec<Vec<String>> {
 fn row_of(vm: &ViewModel, domain: &str) -> Vec<String> {
     texts(vm)
         .into_iter()
-        .find(|cells| cells[0] == domain)
+        .find(|cells| cells[1] == domain)
         .unwrap_or_else(|| panic!("no row for {domain}"))
 }
 
@@ -126,13 +126,12 @@ fn flat_record_columns() {
 
     assert_eq!(v.total, 1);
     let cells = &texts(&v)[0];
-    assert_eq!(cells[0], "example.com");
-    assert_eq!(cells[1], "1.3");
-    assert_eq!(cells[2], "X25519MLKEM768");
-    assert_eq!(cells[3], "AES-128-GCM / SHA256");
-    assert_eq!(cells[4], "1");
+    assert_eq!(cells[1], "example.com");
+    assert_eq!(cells[2], "1.3");
+    assert_eq!(cells[3], "X25519MLKEM768");
+    assert_eq!(cells[4], "AES-128-GCM / SHA256");
     assert_eq!(cells[5], fmt_local(1_730_000_000.5));
-    assert_eq!(v.rows[0].cells[2].fg, MINT);
+    assert_eq!(v.rows[0].cells[3].fg, MINT);
 }
 
 #[test]
@@ -148,7 +147,7 @@ fn missing_or_empty_server_name_left_out_but_counted() {
     let v = view(&mut a);
 
     assert_eq!(v.total, 1);
-    assert_eq!(texts(&v)[0][0], "a.com");
+    assert_eq!(texts(&v)[0][1], "a.com");
     assert!(v.header_text.contains("records 3"));
     assert!(v.header_text.contains("domains 1"));
 }
@@ -183,12 +182,13 @@ fn tls_version_and_cipher_rules() {
     let v = a.view_model(200, 24);
 
     let a_row = row_of(&v, "a.com");
-    assert_eq!(a_row[1], "?");
-    assert_eq!(a_row[2], "UNKNOWN");
-    assert_eq!(a_row[3], "?");
-    assert_eq!(row_of(&v, "b.com")[1], "1.2");
-    assert_eq!(row_of(&v, "b.com")[3], "AES-256-GCM / SHA384 (RSA)");
-    assert_eq!(row_of(&v, "c.com")[3], "AES-256-GCM / SHA384 (RSA)");
+    assert_eq!(a_row[0], "?");
+    assert_eq!(a_row[2], "?");
+    assert_eq!(a_row[3], "UNKNOWN");
+    assert_eq!(a_row[4], "?");
+    assert_eq!(row_of(&v, "b.com")[2], "1.2");
+    assert_eq!(row_of(&v, "b.com")[4], "AES-256-GCM / SHA384 (RSA)");
+    assert_eq!(row_of(&v, "c.com")[4], "AES-256-GCM / SHA384 (RSA)");
 }
 
 #[test]
@@ -203,7 +203,7 @@ fn malformed_lines_skipped() {
     let v = view(&mut a);
 
     assert_eq!(v.total, 1);
-    assert_eq!(texts(&v)[0][0], "b.com");
+    assert_eq!(texts(&v)[0][1], "b.com");
     assert!(v.header_text.contains("records 1"));
 }
 
@@ -224,29 +224,29 @@ fn resumption_rules() {
     let r12 = v
         .rows
         .iter()
-        .find(|r| r.cells[0].text == "r12.com")
+        .find(|r| r.cells[1].text == "r12.com")
         .unwrap();
-    assert_eq!(r12.cells[2].text, "RESUMED");
-    assert_eq!(r12.cells[2].fg, MUTED);
-    assert!(r12.cells[2].italic, "RESUMED is italic");
+    assert_eq!(r12.cells[3].text, "RESUMED");
+    assert_eq!(r12.cells[3].fg, MUTED);
+    assert!(r12.cells[3].italic, "RESUMED is italic");
 
     let n12 = v
         .rows
         .iter()
-        .find(|r| r.cells[0].text == "n12.com")
+        .find(|r| r.cells[1].text == "n12.com")
         .unwrap();
-    assert_eq!(n12.cells[2].text, "UNKNOWN");
-    assert_eq!(n12.cells[2].fg, MUTED);
-    assert!(!n12.cells[2].italic, "UNKNOWN is plain");
+    assert_eq!(n12.cells[3].text, "UNKNOWN");
+    assert_eq!(n12.cells[3].fg, MUTED);
+    assert!(!n12.cells[3].italic, "UNKNOWN is plain");
 
     let r13 = row_of(&v, "r13.com");
-    assert_eq!(r13[2], "X25519");
+    assert_eq!(r13[3], "X25519");
     assert_eq!(
         v.rows
             .iter()
-            .find(|r| r.cells[0].text == "r13.com")
+            .find(|r| r.cells[1].text == "r13.com")
             .unwrap()
-            .cells[2]
+            .cells[3]
             .fg,
         AMBER
     );
@@ -269,9 +269,9 @@ fn tls_version_colours() {
     let tls_of = |domain: &str| {
         v.rows
             .iter()
-            .find(|r| r.cells[0].text == domain)
+            .find(|r| r.cells[1].text == domain)
             .unwrap()
-            .cells[1]
+            .cells[2]
             .clone()
     };
     let a = tls_of("a.com");
@@ -291,8 +291,8 @@ fn tls_version_colours() {
     // The KX column keeps its own classification: the obsolete SSL row
     // still shows a classical KX in amber, so the TLS red does not
     // bleed into the KX column.
-    let e_row = v.rows.iter().find(|r| r.cells[0].text == "e.com").unwrap();
-    assert_eq!(e_row.cells[2].fg, AMBER);
+    let e_row = v.rows.iter().find(|r| r.cells[1].text == "e.com").unwrap();
+    assert_eq!(e_row.cells[3].fg, AMBER);
 }
 
 #[test]
@@ -338,15 +338,15 @@ fn cipher_auth_vs_key_transport() {
 
     // ECDHE/DHE are redundant with the KX column; RSA/ECDSA remain as
     // the authentication algorithm.
-    assert_eq!(row_of(&v, "ec.com")[3], "AES-128-GCM / SHA256 (ECDSA)");
-    assert_eq!(row_of(&v, "dhe.com")[3], "AES-128-GCM / SHA256 (RSA)");
+    assert_eq!(row_of(&v, "ec.com")[4], "AES-128-GCM / SHA256 (ECDSA)");
+    assert_eq!(row_of(&v, "dhe.com")[4], "AES-128-GCM / SHA256 (RSA)");
 
     // A bare RSA_WITH suite is static RSA key transport, not RSA
     // authentication.
-    assert_eq!(row_of(&v, "kt.com")[3], "AES-128-GCM / SHA256 (RSA-KX)");
+    assert_eq!(row_of(&v, "kt.com")[4], "AES-128-GCM / SHA256 (RSA-KX)");
 
     // TLS 1.3 keeps the compact notation.
-    assert_eq!(row_of(&v, "cc.com")[3], "ChaCha20-Poly1305 / SHA256");
+    assert_eq!(row_of(&v, "cc.com")[4], "ChaCha20-Poly1305 / SHA256");
 }
 
 // --- Hybrid check ---
@@ -380,9 +380,9 @@ fn hybrid_vs_classical_colour() {
     let fg_of = |domain: &str| {
         v.rows
             .iter()
-            .find(|r| r.cells[0].text == domain)
+            .find(|r| r.cells[1].text == domain)
             .unwrap()
-            .cells[2]
+            .cells[3]
             .fg
     };
     assert_eq!(fg_of("a.com"), MINT);
@@ -406,19 +406,16 @@ fn aggregation_and_last_seen() {
 
     assert_eq!(v.total, 2);
     // Newest first: the ts=200 row, then the ts=150 row.
-    assert_eq!(texts(&v)[0][3], "C");
-    assert_eq!(texts(&v)[0][4], "2");
+    assert_eq!(texts(&v)[0][4], "C");
     assert_eq!(texts(&v)[0][5], fmt_local(200.0));
-    assert_eq!(texts(&v)[1][3], "D");
-    assert_eq!(texts(&v)[1][4], "1");
+    assert_eq!(texts(&v)[1][4], "D");
     assert_eq!(texts(&v)[1][5], fmt_local(150.0));
 }
 
 #[test]
-fn ipv4_and_ipv6_count_together() {
+fn rows_split_per_source_address() {
     let t = TempLog::new("ip");
-    // Two records for the same domain that differ only in the IP fields
-    // cryptop does not read.
+    // The same destination reached from two machines shows as two rows.
     t.reset(concat!(
         r#"{"ts":10.0,"id.orig_h":"10.0.0.1","server_name":"a.com","version":"TLSv13","cipher":"TLS_A","resumed":false}"#,
         "\n",
@@ -428,9 +425,41 @@ fn ipv4_and_ipv6_count_together() {
     let mut a = started(&t);
     let v = view(&mut a);
 
-    assert_eq!(v.total, 1);
-    assert_eq!(texts(&v)[0][0], "a.com");
-    assert_eq!(texts(&v)[0][4], "2");
+    assert_eq!(v.total, 2);
+    // Newest first.
+    assert_eq!(texts(&v)[0][0], "fd00::1");
+    assert_eq!(texts(&v)[0][1], "a.com");
+    assert_eq!(texts(&v)[1][0], "10.0.0.1");
+    assert_eq!(texts(&v)[1][1], "a.com");
+}
+
+#[test]
+fn long_ipv6_src_is_cut_and_does_not_starve_other_columns() {
+    let t = TempLog::new("ipv6src");
+    let long_v6 = "2a02:a316:24a7:b600:d34a:daa6:7a88:57dd"; // 39 chars
+    t.reset(&rec(1.0, "a.com", "TLSv13", "TLS_A", None, false));
+    // A second record whose SRC is the long IPv6.
+    t.append(&format!(
+        r#"{{"ts":2.0,"id.orig_h":"{long_v6}","server_name":"b.com","version":"TLSv13","cipher":"TLS_B","resumed":false}}
+"#
+    ));
+    // A third, older record from the same IPv6: not selected, so cut.
+    t.append(&format!(
+        r#"{{"ts":0.5,"id.orig_h":"{long_v6}","server_name":"c.com","version":"TLSv13","cipher":"TLS_B","resumed":false}}
+"#
+    ));
+    let mut a = started(&t);
+    let v = view(&mut a);
+
+    assert_eq!(v.widths.src, cryptop::view::SRC_MAX);
+    // Row 0 is selected: it shows the full address, which may overlap
+    // DEST. Row 2 (same IPv6, older) is not selected and is cut.
+    assert_eq!(texts(&v)[0][0], long_v6);
+    assert_eq!(texts(&v)[2][0].chars().count(), cryptop::view::SRC_MAX);
+    assert!(texts(&v)[2][0].ends_with("..."));
+    // At 120 columns DEST and CIPHER keep room.
+    assert_eq!(v.widths.dest, 32);
+    assert_eq!(v.widths.cipher, 22);
 }
 
 // --- Sorting ---
@@ -448,7 +477,7 @@ fn sort_newest_first_then_conns_then_key() {
     let mut a = started(&t);
     let v = view(&mut a);
 
-    let domains: Vec<String> = texts(&v).iter().map(|c| c[0].clone()).collect();
+    let domains: Vec<String> = texts(&v).iter().map(|c| c[1].clone()).collect();
     assert_eq!(domains, vec!["b.com", "a.com", "c.com"]);
 }
 
@@ -463,7 +492,7 @@ fn equal_rows_keep_stable_order() {
     let mut a = started(&t);
     let v = view(&mut a);
 
-    let domains: Vec<String> = texts(&v).iter().map(|c| c[0].clone()).collect();
+    let domains: Vec<String> = texts(&v).iter().map(|c| c[1].clone()).collect();
     assert_eq!(domains, vec!["m.com", "z.com"]);
 }
 
@@ -485,16 +514,16 @@ fn masking_toggles_and_keeps_everything_else() {
     let masked = texts(&v);
     // Each domain is replaced by a stable fake domain: not the real
     // name, no asterisks, and the same fake on every view.
-    assert_ne!(masked[0][0], "gitlab.com");
-    assert_ne!(masked[1][0], "example.org");
-    assert!(!masked[0][0].contains('*'));
-    assert!(!masked[1][0].contains('*'));
+    assert_ne!(masked[0][1], "gitlab.com");
+    assert_ne!(masked[1][1], "example.org");
+    assert!(!masked[0][1].contains('*'));
+    assert!(!masked[1][1].contains('*'));
     let again = view(&mut a);
     let again_masked = texts(&again);
-    assert_eq!(masked[0][0], again_masked[0][0]);
-    assert_eq!(masked[1][0], again_masked[1][0]);
-    assert_eq!(masked[0][1], "1.3");
-    assert_eq!(masked[0][3], "A");
+    assert_eq!(masked[0][1], again_masked[0][1]);
+    assert_eq!(masked[1][1], again_masked[1][1]);
+    assert_eq!(masked[0][2], "1.3");
+    assert_eq!(masked[0][4], "A");
     // Order and other columns unchanged.
     assert_eq!(masked[0][5], fmt_local(200.0));
     assert_eq!(masked[1][5], fmt_local(100.0));
@@ -502,8 +531,8 @@ fn masking_toggles_and_keeps_everything_else() {
     a.on_key(Key::Mask, 10);
     let v = view(&mut a);
     assert!(v.header_text.contains("mask off"));
-    assert_eq!(texts(&v)[0][0], "gitlab.com");
-    assert_eq!(texts(&v)[1][0], "example.org");
+    assert_eq!(texts(&v)[0][1], "gitlab.com");
+    assert_eq!(texts(&v)[1][1], "example.org");
 }
 
 // --- Log reader ---
@@ -548,8 +577,8 @@ fn rotation_reads_new_file_and_keeps_old_rows() {
 
     let v = view(&mut a);
     assert_eq!(v.total, 2);
-    assert!(texts(&v).iter().any(|c| c[0] == "old.com"));
-    assert!(texts(&v).iter().any(|c| c[0] == "new.com"));
+    assert!(texts(&v).iter().any(|c| c[1] == "old.com"));
+    assert!(texts(&v).iter().any(|c| c[1] == "new.com"));
     assert!(v.header_text.contains("log rotated"));
 
     a.poll();
@@ -603,15 +632,17 @@ fn column_widths_at_three_terminal_sizes() {
     t.reset(&rec(1.0, "a.com", "TLSv13", "TLS_A", Some("X25519"), false));
     let mut a = started(&t);
 
-    for (term, expected_domain, expected_cipher) in [(80, 16, 11), (120, 40, 27), (200, 88, 59)] {
+    // SRC is 13 at these sizes; the DEST/CIPHER split of the spare is
+    // 60/40.
+    for (term, expected_dest, expected_cipher) in [(80, 12, 8), (120, 36, 24), (200, 84, 56)] {
         let v = a.view_model(term, 24);
         let w = &v.widths;
         assert_eq!(
-            (w.tls, w.conns, w.last_seen, w.kx),
-            (4, 6, 11, 16),
+            (w.src, w.tls, w.last_seen, w.kx),
+            (13, 4, 11, 16),
             "term {term}"
         );
-        assert_eq!(w.domain, expected_domain, "term {term}");
+        assert_eq!(w.dest, expected_dest, "term {term}");
         assert_eq!(w.cipher, expected_cipher, "term {term}");
         assert!(w.too_narrow.is_none());
     }
@@ -639,7 +670,7 @@ fn narrow_terminal_shows_message_and_keeps_bars() {
     t.reset(&rec(1.0, "a.com", "TLSv13", "TLS_A", Some("X25519"), false));
     let mut a = started(&t);
     let v = a.view_model(30, 24);
-    assert_eq!(v.too_narrow, Some(65));
+    assert_eq!(v.too_narrow, Some(72));
     assert!(!v.header_text.is_empty());
     assert!(!v.footer.is_empty());
 }
@@ -653,10 +684,10 @@ fn long_domain_and_cipher_are_cut() {
     let mut a = started(&t);
     let v = a.view_model(80, 24);
     let cells = texts(&v).remove(0);
-    assert_eq!(cells[0].len(), v.widths.domain);
-    assert!(cells[0].ends_with("..."));
-    assert_eq!(cells[3].chars().count(), v.widths.cipher);
-    assert!(cells[3].ends_with("..."));
+    assert_eq!(cells[1].len(), v.widths.dest);
+    assert!(cells[1].ends_with("..."));
+    assert_eq!(cells[4].chars().count(), v.widths.cipher);
+    assert!(cells[4].ends_with("..."));
 }
 
 // --- Status bar ---
@@ -883,9 +914,9 @@ fn modal_is_centred_over_the_table() {
         .find(|&row| (0..buf.area.width).any(|col| buf[(col, row)].symbol() == "╭"))
         .expect("modal border rendered");
     // Centred in the whole 24-row viewport (ratatui's `centered`
-    // rounding): a 17-row panel starts at row 4, keeping the two-row
+    // rounding): an 18-row panel starts at row 3, keeping the two-row
     // margins around header and footer.
-    assert_eq!(top, 4);
+    assert_eq!(top, 3);
 }
 
 #[test]
@@ -1013,7 +1044,7 @@ fn modal_respects_masking() {
     assert!(a.on_key(Key::Mask, 10));
     assert!(a.on_key(Key::Space, 10));
     let v = view(&mut a);
-    let domain = &v.modal.as_ref().unwrap()[0].rows[0];
+    let domain = &v.modal.as_ref().unwrap()[0].rows[1];
     assert_eq!(domain.label, "Domain");
     // The modal shows the fake domain, never the real one.
     assert_ne!(domain.value, "secret.example.com");
@@ -1035,12 +1066,12 @@ fn modal_selection_survives_refresh() {
     a.poll();
     let v = view(&mut a);
     let m = v.modal.as_ref().unwrap();
-    assert_eq!(m[0].rows[0].value, "a.com");
+    assert_eq!(m[0].rows[1].value, "a.com");
     assert_eq!(m[1].rows[0].value, "X25519");
 }
 
 #[test]
-fn filter_cycles_configurations() {
+fn filter_matches_text_case_insensitively() {
     let t = TempLog::new("filter");
     t.reset(&format!(
         "{}{}{}{}{}",
@@ -1062,61 +1093,105 @@ fn filter_cycles_configurations() {
     assert_eq!(v.rows.len(), 5);
     assert!(!v.header_text.contains("filter"));
 
-    // f: all → hybrid.
-    assert!(a.on_key(Key::Filter, 5));
-    let v = view(&mut a);
-    assert_eq!(v.rows.len(), 1);
-    assert_eq!(v.rows[0].cells[0].text, "hy.com");
-    assert!(v.header_text.contains("filter hybrid"));
-
-    // The distribution bar keeps describing every configuration.
-    assert_eq!(v.distribution.total(), 5);
-
-    // f: hybrid → classical.
-    assert!(a.on_key(Key::Filter, 5));
-    let v = view(&mut a);
-    assert_eq!(v.rows[0].cells[0].text, "cl.com");
-    assert!(v.header_text.contains("filter classical"));
-
-    // f: classical → other (RESUMED and UNKNOWN).
-    assert!(a.on_key(Key::Filter, 5));
-    let v = view(&mut a);
-    assert_eq!(v.rows.len(), 2);
-    assert!(v.header_text.contains("filter other"));
-
-    // f: other → tls 1.3.
-    assert!(a.on_key(Key::Filter, 5));
-    let v = view(&mut a);
-    assert_eq!(v.rows.len(), 2);
-    assert!(v.rows.iter().all(|r| r.cells[1].text == "1.3"));
-    assert!(v.header_text.contains("filter tls 1.3"));
-
-    // f: tls 1.3 → tls 1.2.
-    assert!(a.on_key(Key::Filter, 5));
-    let v = view(&mut a);
-    assert_eq!(v.rows.len(), 2);
-    assert!(v.rows.iter().all(|r| r.cells[1].text == "1.2"));
-    assert!(v.header_text.contains("filter tls 1.2"));
-
-    // f: tls 1.2 → legacy (TLS 1.1, 1.0 and SSL).
-    assert!(a.on_key(Key::Filter, 5));
-    let v = view(&mut a);
-    assert_eq!(v.rows.len(), 1);
-    assert_eq!(v.rows[0].cells[0].text, "old.com");
-    assert!(v.header_text.contains("filter legacy"));
-
-    // f: legacy → non-1.3: everything that is not TLS 1.3.
-    assert!(a.on_key(Key::Filter, 5));
-    let v = view(&mut a);
-    assert_eq!(v.rows.len(), 3);
-    assert!(v.rows.iter().all(|r| r.cells[1].text != "1.3"));
-    assert!(v.header_text.contains("filter non-1.3"));
-
-    // f: non-1.3 → all.
+    // f opens the prompt; typing extends it live; Enter applies it.
     assert!(a.on_key(Key::Filter, 5));
     let v = view(&mut a);
     assert_eq!(v.rows.len(), 5);
+    assert!(v.footer.iter().any(|c| c.text == "f "));
+
+    // Typing extends the prompt live; the table is unchanged until
+    // Enter applies it.
+    for c in "com".chars() {
+        a.on_key(Key::Char(c), 5);
+    }
+    let v = view(&mut a);
+    assert_eq!(v.rows.len(), 5);
+    let prompt: String = v.footer.iter().map(|c| c.text.clone()).collect();
+    assert!(prompt.starts_with("f com"));
+
+    // Enter applies; "com" matches every DEST, case-insensitively.
+    assert!(a.on_key(Key::Enter, 5));
+    let v = view(&mut a);
+    assert_eq!(v.rows.len(), 5);
+    assert!(v.header_text.contains("filter"));
+    // The prompt is closed again; the hints footer is back.
+    assert!(v.footer.iter().any(|c| c.text.trim() == "filter"));
+
+    // A new prompt starts from the applied filter; editing extends it.
+    a.on_key(Key::Filter, 5);
+    for _ in 0..3 {
+        a.on_key(Key::Backspace, 5);
+    }
+    for c in "1.2".chars() {
+        a.on_key(Key::Char(c), 5);
+    }
+    assert!(a.on_key(Key::Enter, 5));
+    let v = view(&mut a);
+    assert_eq!(v.rows.len(), 2);
+    assert!(v.rows.iter().all(|r| r.cells[2].text == "1.2"));
+
+    // Enter on an emptied prompt clears the filter.
+    a.on_key(Key::Filter, 5);
+    for _ in 0..3 {
+        a.on_key(Key::Backspace, 5);
+    }
+    a.on_key(Key::Enter, 5);
+    let v = view(&mut a);
+    assert_eq!(v.rows.len(), 5);
     assert!(!v.header_text.contains("filter"));
+}
+
+#[test]
+fn filter_matches_cipher_and_no_effect_while_editing() {
+    let t = TempLog::new("filter2");
+    t.reset(&format!(
+        "{}{}",
+        rec(
+            2.0,
+            "hy.com",
+            "TLSv13",
+            "TLS_A",
+            Some("X25519MLKEM768"),
+            false
+        ),
+        rec(1.0, "cl.com", "TLSv13", "TLS_B", Some("X25519"), false),
+    ));
+    let mut a = started(&t);
+    // "55" matches both KX groups (X25519MLKEM768, X25519).
+    a.on_key(Key::Filter, 10);
+    for _ in 0..2 {
+        a.on_key(Key::Char('5'), 10);
+    }
+    assert!(a.on_key(Key::Enter, 10));
+    let v = view(&mut a);
+    assert_eq!(v.rows.len(), 2);
+
+    // "tls_a" matches only the first row's CIPHER.
+    a.on_key(Key::Filter, 10);
+    for _ in 0..2 {
+        a.on_key(Key::Backspace, 10);
+    }
+    for c in "tls_a".chars() {
+        a.on_key(Key::Char(c), 10);
+    }
+    assert!(a.on_key(Key::Enter, 10));
+    let v = view(&mut a);
+    assert_eq!(v.rows.len(), 1);
+    assert_eq!(v.rows[0].cells[1].text, "hy.com");
+
+    // While the prompt is open, navigation and shortcuts do nothing;
+    // printable characters go into the filter.
+    a.on_key(Key::Filter, 10);
+    a.on_key(Key::Down, 10);
+    a.on_key(Key::Mask, 10);
+    a.on_key(Key::Char('b'), 10);
+    let v = view(&mut a);
+    assert_eq!(v.rows.len(), 1);
+    let prompt: String = v.footer.iter().map(|c| c.text.clone()).collect();
+    assert!(prompt.starts_with("f tls_ab"));
+
+    // Quit is handled before the editing branch even here.
+    assert!(!a.on_key(Key::Quit, 10));
 }
 
 // --- Keys ---
@@ -1179,7 +1254,7 @@ fn selection_follows_its_row_through_a_resort() {
 
     let v = view(&mut a);
     // New order: c.com (400), a.com (300), b.com (200).
-    assert_eq!(texts(&v)[2][0], "b.com");
+    assert_eq!(texts(&v)[2][1], "b.com");
     assert_eq!(v.selected, Some(2));
 }
 
@@ -1197,7 +1272,7 @@ fn mouse_click_selects_clicked_row() {
     // Rows start at screen row 5; clicking the third visible row
     // selects c.com.
     assert!(a.on_key(Key::Click(7), 20));
-    assert_eq!(row_of(&view(&mut a), "c.com")[0], "c.com");
+    assert_eq!(row_of(&view(&mut a), "c.com")[1], "c.com");
     assert!(view(&mut a).selected.is_some());
 
     // Clicks on the chrome or the footer are ignored.
@@ -1234,32 +1309,53 @@ fn ssh_sibling_log_is_tailed() {
     let v = view(&mut a);
     assert_eq!(v.total, 2);
     let cells = row_of(&v, "192.168.1.20");
-    assert_eq!(cells[1], "SSH");
-    assert_eq!(cells[2], "mlkem768x25519-sha256");
+    assert_eq!(cells[0], "10.0.0.1");
+    assert_eq!(cells[2], "SSH");
+    assert_eq!(cells[3], "mlkem768x25519-sha256");
     // The cipher cell is cut to its column, ending in `...`.
-    assert!(cells[3].starts_with("chacha20-poly1305") && cells[3].ends_with("..."));
+    assert!(cells[4].starts_with("chacha20-poly1305") && cells[4].ends_with("..."));
 }
 
 #[test]
-fn ssh_rows_are_kept_by_kx_filters_and_dropped_by_tls_filters() {
+fn filter_applies_to_ssh_rows_too() {
     let t = ssh_setup("ssh-filt");
     let mut a = started(&t);
 
-    // 1 press: hybrid. Both rows are hybrid, so both stay.
+    // The filter matches the SSH row's DEST.
     a.on_key(Key::Filter, 10);
-    assert_eq!(view(&mut a).total, 2);
-
-    // Back to all (7 more presses from hybrid), then 4 more: tls 1.3.
-    // The SSH row is TLS-specific-filter invisible.
-    for _ in 0..7 {
-        a.on_key(Key::Filter, 10);
+    for c in "192.168".chars() {
+        a.on_key(Key::Char(c), 10);
     }
-    for _ in 0..4 {
-        a.on_key(Key::Filter, 10);
-    }
+    assert!(a.on_key(Key::Enter, 10));
     let v = view(&mut a);
     assert_eq!(v.total, 1);
-    assert_eq!(texts(&v)[0][0], "a.b");
+    assert_eq!(texts(&v)[0][1], "192.168.1.20");
+
+    // ...and its KX text. The new prompt starts from the applied
+    // filter; erase it first.
+    a.on_key(Key::Filter, 10);
+    for _ in 0..7 {
+        a.on_key(Key::Backspace, 10);
+    }
+    for c in "768x25519".chars() {
+        a.on_key(Key::Char(c), 10);
+    }
+    assert!(a.on_key(Key::Enter, 10));
+    assert_eq!(view(&mut a).total, 1);
+
+    // A filter matching only the TLS row drops the SSH row. The new
+    // prompt starts from the applied filter; erase it first.
+    a.on_key(Key::Filter, 10);
+    for _ in 0..9 {
+        a.on_key(Key::Backspace, 10);
+    }
+    for c in "a.b".chars() {
+        a.on_key(Key::Char(c), 10);
+    }
+    assert!(a.on_key(Key::Enter, 10));
+    let v = view(&mut a);
+    assert_eq!(v.total, 1);
+    assert_eq!(texts(&v)[0][1], "a.b");
 }
 
 #[test]
@@ -1268,12 +1364,14 @@ fn masking_leaves_addresses_and_masks_hostnames() {
     let mut a = started(&t);
     a.on_key(Key::Mask, 10);
     let v = view(&mut a);
-    let domains: Vec<String> = v.rows.iter().map(|r| r.cells[0].text.clone()).collect();
+    let dests: Vec<String> = v.rows.iter().map(|r| r.cells[1].text.clone()).collect();
 
-    assert!(domains.contains(&"192.168.1.20".to_string()));
+    // The SSH DEST address is shown as-is; the TLS DEST hostname is
+    // masked.
+    assert!(dests.contains(&"192.168.1.20".to_string()));
     assert!(
-        !domains.contains(&"a.b".to_string()),
-        "hostname should be masked: {domains:?}"
+        !dests.contains(&"a.b".to_string()),
+        "hostname should be masked: {dests:?}"
     );
 }
 
@@ -1299,6 +1397,7 @@ fn ssh_modal_shows_record_facts() {
             .clone()
     };
 
+    assert_eq!(find("Connection", "Source"), "10.0.0.1");
     assert_eq!(find("Connection", "Host"), "192.168.1.20");
     assert_eq!(find("Connection", "Protocol"), "SSH");
     assert_eq!(

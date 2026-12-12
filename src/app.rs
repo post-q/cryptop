@@ -30,59 +30,24 @@ pub enum Key {
     Esc,
     /// Cycle the configuration filter.
     Filter,
+    /// A printable character typed while the filter prompt is open.
+    Char(char),
+    /// Backspace while the filter prompt is open.
+    Backspace,
+    /// Enter: keeps the filter and ends editing while the prompt is
+    /// open.
+    Enter,
     /// Left mouse click on the table row at the given screen row.
     Click(u16),
     Quit,
     Other,
 }
 
-/// What the table shows; the header statistics and the distribution
-/// bar always describe every observed configuration. KX filters and
-/// TLS filters are independent of each other.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Filter {
-    All,
-    Hybrid,
-    Classical,
-    Other,
-    Tls13,
-    Tls12,
-    Legacy,
-    NotTls13,
-}
-
-impl Filter {
-    fn next(self) -> Filter {
-        match self {
-            Filter::All => Filter::Hybrid,
-            Filter::Hybrid => Filter::Classical,
-            Filter::Classical => Filter::Other,
-            Filter::Other => Filter::Tls13,
-            Filter::Tls13 => Filter::Tls12,
-            Filter::Tls12 => Filter::Legacy,
-            Filter::Legacy => Filter::NotTls13,
-            Filter::NotTls13 => Filter::All,
-        }
-    }
-
-    fn label(self) -> Option<&'static str> {
-        match self {
-            Filter::All => None,
-            Filter::Hybrid => Some("hybrid"),
-            Filter::Classical => Some("classical"),
-            Filter::Other => Some("other"),
-            Filter::Tls13 => Some("tls 1.3"),
-            Filter::Tls12 => Some("tls 1.2"),
-            Filter::Legacy => Some("legacy"),
-            Filter::NotTls13 => Some("non-1.3"),
-        }
-    }
-}
-
-/// Grouping key: (DOMAIN, TLS, KX, CIPHER). IP addresses are not part
-/// of the key.
+/// Grouping key: (SRC, DEST, TLS, KX, CIPHER). The same destination
+/// reached from two machines shows as two rows.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct RowKey {
+    src: String,
     domain: String,
     proto: record::Proto,
     tls: String,
@@ -115,7 +80,12 @@ pub struct App {
     notice: Option<String>,
     masked: bool,
     detail_on: bool,
-    filter: Filter,
+    /// Applied text filter: rows whose SRC, DEST, TLS, KX or CIPHER
+    /// contains the text, case-insensitively. `None` shows everything.
+    filter: Option<String>,
+    /// `Some` while the filter prompt is open; the text under edit
+    /// starts from the applied filter.
+    filter_edit: Option<String>,
     /// The rows the table shows: `sorted` with the filter applied.
     shown: Vec<(RowKey, RowState)>,
     /// Stored as the key of the selected row, not as a row number.
@@ -157,7 +127,8 @@ impl App {
             notice: None,
             masked: false,
             detail_on: false,
-            filter: Filter::All,
+            filter: None,
+            filter_edit: None,
             shown: Vec::new(),
             selection: None,
             top: 0,
@@ -181,7 +152,8 @@ impl App {
             notice: None,
             masked: false,
             detail_on: false,
-            filter: Filter::All,
+            filter: None,
+            filter_edit: None,
             shown: Vec::new(),
             selection: None,
             top: 0,
@@ -255,6 +227,9 @@ impl App {
             return false;
         };
         let key = RowKey {
+            // A record without an address still cannot happen in
+            // practice; `?` keeps the row if it does.
+            src: observation.src.unwrap_or_else(|| "?".to_string()),
             domain,
             proto: observation.proto,
             tls: observation.tls,
@@ -300,24 +275,25 @@ impl App {
         self.shown = self
             .sorted
             .iter()
-            .filter(|(key, _)| self.matches(key.proto, &key.kx, &key.tls))
+            .filter(|(key, _)| self.matches(key))
             .cloned()
             .collect();
     }
 
-    fn matches(&self, proto: record::Proto, kx: &str, tls: &str) -> bool {
-        match self.filter {
-            Filter::All => true,
-            Filter::Hybrid => record::is_hybrid(kx),
-            Filter::Classical => !record::is_hybrid(kx) && kx != "RESUMED" && kx != "UNKNOWN",
-            Filter::Other => kx == "RESUMED" || kx == "UNKNOWN",
-            // The TLS-version filters are TLS-specific; SSH rows only
-            // appear in the protocol-independent filters.
-            Filter::Tls13 => proto == record::Proto::Tls && tls == "1.3",
-            Filter::Tls12 => proto == record::Proto::Tls && tls == "1.2",
-            Filter::Legacy => proto == record::Proto::Tls && tls_is_deprecated(tls),
-            Filter::NotTls13 => proto == record::Proto::Tls && tls != "1.3",
-        }
+    fn matches(&self, key: &RowKey) -> bool {
+        let Some(filter) = &self.filter else {
+            return true;
+        };
+        let filter = filter.to_lowercase();
+        [
+            key.src.as_str(),
+            key.domain.as_str(),
+            key.tls.as_str(),
+            key.kx.as_str(),
+            key.cipher.as_str(),
+        ]
+        .iter()
+        .any(|cell| cell.to_lowercase().contains(&filter))
     }
 
     /// A vanished row falls back to the last row; the first poll
@@ -344,6 +320,32 @@ impl App {
     /// Handle one key. `page` is the number of visible rows. Returns
     /// true when the screen changed.
     pub fn on_key(&mut self, key: Key, page: usize) -> bool {
+        // While the filter prompt is open, printable characters edit
+        // the text live; `Enter` keeps the filter, `Esc` clears it.
+        // Navigation and other keys have no effect.
+        if self.filter_edit.is_some() {
+            return match key {
+                Key::Char(c) => {
+                    self.filter_edit.as_mut().unwrap().push(c);
+                    true
+                }
+                Key::Backspace => {
+                    self.filter_edit.as_mut().unwrap().pop();
+                    true
+                }
+                Key::Enter => {
+                    let text = self.filter_edit.take().unwrap();
+                    self.set_filter(text);
+                    true
+                }
+                Key::Esc => {
+                    self.filter_edit = None;
+                    self.set_filter(String::new());
+                    true
+                }
+                _ => false,
+            };
+        }
         match key {
             Key::Mask => {
                 self.masked = !self.masked;
@@ -366,11 +368,12 @@ impl App {
                 }
             }
             Key::Filter => {
-                self.filter = self.filter.next();
-                self.apply_filter();
-                self.normalize_selection();
+                // The prompt starts from the applied filter so typing
+                // extends it; `Enter` keeps it, `Esc` clears it.
+                self.filter_edit = Some(self.filter.clone().unwrap_or_default());
                 true
             }
+            Key::Char(_) | Key::Backspace | Key::Enter => false,
             Key::Click(pos) => {
                 // A click on a table row selects that row. Rows start
                 // at `ROWS_TOP`; clicks elsewhere are ignored.
@@ -432,6 +435,19 @@ impl App {
         }
     }
 
+    /// Applies a new filter text; an empty text shows everything.
+    fn set_filter(&mut self, text: String) {
+        self.filter = if text.is_empty() { None } else { Some(text) };
+        self.apply_filter();
+        self.normalize_selection();
+    }
+
+    /// True while the filter prompt is open; printable keys edit the
+    /// filter instead of running their shortcuts.
+    pub fn filter_editing(&self) -> bool {
+        self.filter_edit.is_some()
+    }
+
     /// Build the view model for a terminal of `width` × `height`.
     pub fn view_model(&mut self, width: usize, height: usize) -> ViewModel {
         let longest_kx = self
@@ -440,7 +456,13 @@ impl App {
             .map(|(k, _)| k.kx.chars().count())
             .max()
             .unwrap_or(0);
-        let widths = view::widths(width, longest_kx);
+        let longest_src = self
+            .shown
+            .iter()
+            .map(|(k, _)| k.src.chars().count())
+            .max()
+            .unwrap_or(0);
+        let widths = view::widths(width, longest_kx, longest_src);
         let selected = self
             .selection
             .as_ref()
@@ -478,6 +500,30 @@ impl App {
                 } else {
                     key.domain.clone()
                 };
+                // The selected row shows the full SRC; when it is
+                // longer than the column it flows over DEST, and DEST
+                // is drawn to the right of it (hidden when too little
+                // room remains).
+                let src_text = if selected {
+                    key.src.clone()
+                } else {
+                    view::cut(&key.src, widths.src)
+                };
+                let overflow = if selected {
+                    src_text.chars().count().saturating_sub(widths.src)
+                } else {
+                    0
+                };
+                let dest_text = if overflow == 0 {
+                    view::cut(&domain, widths.dest)
+                } else {
+                    let avail = widths.dest.saturating_sub(overflow);
+                    if avail >= 4 {
+                        format!("{}{}", " ".repeat(overflow), view::cut(&domain, avail))
+                    } else {
+                        String::new()
+                    }
+                };
                 RowView {
                     selected,
                     // While the modal is open the table underneath is
@@ -486,7 +532,14 @@ impl App {
                     dim: modal_open,
                     cells: vec![
                         Cell {
-                            text: view::cut(&domain, widths.domain),
+                            text: src_text,
+                            fg: TEXT,
+                            bold: false,
+                            italic: false,
+                            underline: false,
+                        },
+                        Cell {
+                            text: dest_text,
                             fg: TEXT,
                             bold: false,
                             italic: false,
@@ -511,13 +564,6 @@ impl App {
                         },
                         Cell {
                             text: view::cut(&view::short_cipher(&key.cipher), widths.cipher),
-                            fg: TEXT,
-                            bold: false,
-                            italic: false,
-                            underline: false,
-                        },
-                        Cell {
-                            text: state.conns.to_string(),
                             fg: TEXT,
                             bold: false,
                             italic: false,
@@ -574,8 +620,8 @@ impl App {
                 "mask off"
             })],
         ];
-        if let Some(label) = self.filter.label() {
-            segments.push(vec![Cell::muted("filter"), Cell::text(label)]);
+        if let Some(text) = &self.filter {
+            segments.push(vec![Cell::muted("filter"), Cell::text(text.clone())]);
         }
         if let Some(notice) = &self.notice {
             segments.push(vec![Cell {
@@ -643,7 +689,7 @@ impl App {
             distribution,
             col_header: col_header_cells(),
             rows,
-            footer: footer_cells(),
+            footer: footer_cells(self.filter_edit.as_deref()),
             modal,
             modal_view,
             selected,
@@ -682,11 +728,6 @@ fn tls_style(tls: &str) -> (crate::view::Rgb, bool) {
         t if t.starts_with("SSL") => (RED, true),
         _ => (MUTED, false),
     }
-}
-
-/// TLS 1.1, 1.0 and any SSL version, for the legacy filter.
-fn tls_is_deprecated(tls: &str) -> bool {
-    matches!(tls, "1.1" | "1.0") || tls.starts_with("SSL")
 }
 
 /// The modal's three sections for the selected row. Values are never
@@ -762,6 +803,7 @@ fn modal_sections(masked: bool, key: &RowKey, state: &RowState) -> Vec<view::Mod
         ModalSection {
             title: "Connection".to_string(),
             rows: vec![
+                rows("Source", key.src.clone(), TEXT, false),
                 rows("Domain", domain, TEXT, false),
                 rows(
                     "TLS version",
@@ -856,6 +898,7 @@ fn ssh_modal_sections(masked: bool, key: &RowKey, state: &RowState) -> Vec<view:
         ModalSection {
             title: "Connection".to_string(),
             rows: vec![
+                rows("Source", key.src.clone(), TEXT, false),
                 rows("Host", domain, TEXT, false),
                 rows("Protocol", "SSH".to_string(), TEXT, false),
                 rows("Client version", ssh.client, TEXT, false),
@@ -901,17 +944,28 @@ fn col_header_cells() -> Vec<Cell> {
     };
     vec![
         Cell::plain(""),
-        bold("DOMAIN"),
+        bold("SRC"),
+        bold("DEST"),
         bold("TLS"),
         bold("KX"),
         bold("CIPHER"),
-        bold("CONNS"),
         // The sort column carries the arrow.
         bold("LAST SEEN ↓"),
     ]
 }
 
-fn footer_cells() -> Vec<Cell> {
+/// The footer keyboard hints, or the filter prompt while it is open:
+/// the text under edit plus a block cursor.
+fn footer_cells(editing: Option<&str>) -> Vec<Cell> {
+    if let Some(text) = editing {
+        return vec![
+            Cell {
+                fg: ACCENT,
+                ..Cell::plain("f ")
+            },
+            Cell::text(format!("{text}█")),
+        ];
+    }
     let mut cells = Vec::new();
     for (key, desc) in [
         ("↑↓", "move"),

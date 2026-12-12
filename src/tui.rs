@@ -72,7 +72,14 @@ pub fn draw(f: &mut ratatui::Frame, vm: &ViewModel) {
             }
             let cells = row_cells(row);
             let rects = cells_area(row_rect, &vm.widths);
+            // SRC is drawn last and may overflow into DEST: the
+            // selected row shows the full address over the columns to
+            // its right (see `view::SRC_MAX`). Everything else draws
+            // into its own rect first, so the overlap covers it.
             for (i, (text, fg, right)) in cells.iter().enumerate() {
+                if i == 1 {
+                    continue;
+                }
                 let mut paragraph = Paragraph::new(Span::styled(
                     text.as_str(),
                     Style::new().fg(color(*fg)).bg(color(row_bg(row))),
@@ -82,6 +89,20 @@ pub fn draw(f: &mut ratatui::Frame, vm: &ViewModel) {
                 }
                 f.render_widget(paragraph, rects[i]);
             }
+            let (src_text, src_fg, _) = &cells[1];
+            let max_width = usize::from(cols).saturating_sub(usize::from(rects[1].x - row_rect.x));
+            let src_width = src_text
+                .chars()
+                .count()
+                .clamp(vm.widths.src, max_width.max(vm.widths.src))
+                as u16;
+            f.render_widget(
+                Paragraph::new(Span::styled(
+                    src_text.as_str(),
+                    Style::new().fg(color(*src_fg)).bg(color(row_bg(row))),
+                )),
+                rect(rects[1].x, row_rect.y, src_width, 1),
+            );
         }
 
         if vm.total > vm.visible {
@@ -192,7 +213,7 @@ fn draw_modal(f: &mut ratatui::Frame, content: &ModalContent) {
 }
 
 /// One row's cells as (text, fg, right-aligned): the selection
-/// indicator first, then DOMAIN, TLS, KX, CIPHER, CONNS, LAST SEEN.
+/// indicator first, then SRC, DEST, TLS, KX, CIPHER, LAST SEEN.
 /// While the modal is open everything is muted and unemphasized.
 fn row_cells(row: &crate::view::RowView) -> Vec<(String, Rgb, bool)> {
     let mut cells = Vec::with_capacity(row.cells.len() + 1);
@@ -207,7 +228,7 @@ fn row_cells(row: &crate::view::RowView) -> Vec<(String, Rgb, bool)> {
     ));
     for (i, cell) in row.cells.iter().enumerate() {
         let fg = if row.dim { MUTED } else { cell.fg };
-        cells.push((cell.text.clone(), fg, i == 4));
+        cells.push((cell.text.clone(), fg, i == 5));
     }
     cells
 }
@@ -220,11 +241,11 @@ fn row_bg(row: &crate::view::RowView) -> Rgb {
 fn cells_area(row: Rect, widths: &Widths) -> Vec<Rect> {
     let constraints = [
         Constraint::Length(widths.indicator as u16),
-        Constraint::Length(widths.domain as u16),
+        Constraint::Length(widths.src as u16),
+        Constraint::Length(widths.dest as u16),
         Constraint::Length(widths.tls as u16),
         Constraint::Length(widths.kx as u16),
         Constraint::Length(widths.cipher as u16),
-        Constraint::Length(widths.conns as u16),
         Constraint::Length(widths.last_seen as u16),
     ];
     Layout::horizontal(constraints)

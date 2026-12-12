@@ -99,7 +99,7 @@ fn main() -> ExitCode {
             if let Ok(event) = crossterm::event::read() {
                 match event {
                     Event::Key(key) if key.kind == KeyEventKind::Press => {
-                        let key = map_key(&key);
+                        let key = map_key(&key, app.filter_editing());
                         if key == Key::Quit {
                             break;
                         }
@@ -195,9 +195,14 @@ fn build_sensor_app(_cli: &Cli) -> Result<App, String> {
     )
 }
 
-fn map_key(key: &KeyEvent) -> Key {
+fn map_key(key: &KeyEvent, editing: bool) -> Key {
     match key.code {
         KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Key::Quit,
+        // While the filter prompt is open, printable characters go
+        // into the filter instead of the shortcuts.
+        KeyCode::Enter if editing => Key::Enter,
+        KeyCode::Backspace if editing => Key::Backspace,
+        KeyCode::Char(c) if editing => Key::Char(c),
         KeyCode::Char('q') | KeyCode::Char('Q') => Key::Quit,
         KeyCode::Char('b') | KeyCode::Char('B') => Key::Mask,
         KeyCode::Char('f') | KeyCode::Char('F') => Key::Filter,

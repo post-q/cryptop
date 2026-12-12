@@ -11,11 +11,11 @@ pub const FLAG_RESUMED: u8 = 0x01;
 pub const FLAG_ESTABLISHED: u8 = 0x02;
 pub const FLAG_AUTH_SUCCESS: u8 = 0x01;
 
-/// Minimum ssl record: magic + flags + ts + four empty u16-length strings.
-const MIN_SSL_LEN: usize = 17;
+/// Minimum ssl record: magic + flags + ts + five empty u16-length strings.
+const MIN_SSL_LEN: usize = 19;
 
-/// Minimum ssh record: magic + flags + ts + attempts + ten empty strings.
-const MIN_SSH_LEN: usize = 32;
+/// Minimum ssh record: magic + flags + ts + attempts + eleven empty strings.
+const MIN_SSH_LEN: usize = 34;
 
 /// One drained record, before mapping into an Observation.
 #[derive(Debug, PartialEq)]
@@ -24,6 +24,7 @@ pub enum Raw {
         resumed: bool,
         established: bool,
         ts: f64,
+        orig_h: String,
         server_name: String,
         version: String,
         cipher: String,
@@ -33,6 +34,7 @@ pub enum Raw {
         auth_success: bool,
         ts: f64,
         attempts: u16,
+        orig_h: String,
         host: String,
         kex: String,
         cipher: String,
@@ -78,6 +80,7 @@ fn decode_ssl(buf: &[u8]) -> Option<(Raw, usize)> {
     let flags = buf[1];
     let ts = f64::from_le_bytes(buf[2..10].try_into().ok()?);
     let mut offset = 10;
+    let orig_h = take_string(buf, &mut offset)?;
     let server_name = take_string(buf, &mut offset)?;
     let version = take_string(buf, &mut offset)?;
     let cipher = take_string(buf, &mut offset)?;
@@ -87,6 +90,7 @@ fn decode_ssl(buf: &[u8]) -> Option<(Raw, usize)> {
             resumed: flags & FLAG_RESUMED != 0,
             established: flags & FLAG_ESTABLISHED != 0,
             ts,
+            orig_h,
             server_name,
             version,
             cipher,
@@ -104,6 +108,7 @@ fn decode_ssh(buf: &[u8]) -> Option<(Raw, usize)> {
     let ts = f64::from_le_bytes(buf[2..10].try_into().ok()?);
     let attempts = u16::from_le_bytes([buf[10], buf[11]]);
     let mut offset = 12;
+    let orig_h = take_string(buf, &mut offset)?;
     let host = take_string(buf, &mut offset)?;
     let kex = take_string(buf, &mut offset)?;
     let cipher = take_string(buf, &mut offset)?;
@@ -119,6 +124,7 @@ fn decode_ssh(buf: &[u8]) -> Option<(Raw, usize)> {
             auth_success: flags & FLAG_AUTH_SUCCESS != 0,
             ts,
             attempts,
+            orig_h,
             host,
             kex,
             cipher,
@@ -154,14 +160,16 @@ pub fn into_observation(raw: Raw) -> Observation {
     match raw {
         Raw::Ssl {
             resumed,
+            established: _,
             ts,
+            orig_h,
             server_name,
             version,
             cipher,
             curve,
-            ..
         } => record::observation_from_parts(
             ts,
+            Some(&orig_h),
             Some(server_name.as_str()),
             Some(&version),
             Some(&cipher),
@@ -172,6 +180,7 @@ pub fn into_observation(raw: Raw) -> Observation {
             auth_success,
             ts,
             attempts,
+            orig_h,
             host,
             kex,
             cipher,
@@ -184,6 +193,7 @@ pub fn into_observation(raw: Raw) -> Observation {
             host_key_fingerprint,
         } => record::observation_from_ssh_parts(
             ts,
+            Some(&orig_h),
             Some(&host),
             Some(&kex),
             Some(&cipher),
@@ -210,6 +220,7 @@ mod tests {
         resumed: bool,
         established: bool,
         ts: f64,
+        orig_h: &str,
         server_name: &str,
         version: &str,
         cipher: &str,
@@ -220,7 +231,7 @@ mod tests {
             FLAG_RESUMED * resumed as u8 + FLAG_ESTABLISHED * established as u8,
         ];
         out.extend_from_slice(&ts.to_le_bytes());
-        for text in [server_name, version, cipher, curve] {
+        for text in [orig_h, server_name, version, cipher, curve] {
             out.extend_from_slice(&(text.len() as u16).to_le_bytes());
             out.extend_from_slice(text.as_bytes());
         }
@@ -232,6 +243,7 @@ mod tests {
         auth_success: bool,
         ts: f64,
         attempts: u16,
+        orig_h: &str,
         host: &str,
         kex: &str,
         cipher: &str,
@@ -247,6 +259,7 @@ mod tests {
         out.extend_from_slice(&ts.to_le_bytes());
         out.extend_from_slice(&attempts.to_le_bytes());
         for text in [
+            orig_h,
             host,
             kex,
             cipher,
@@ -270,6 +283,7 @@ mod tests {
             true,
             true,
             1_700_000_000.5,
+            "10.0.0.1",
             "mail.example.com",
             "TLSv13",
             "TLS_AES_128_GCM_SHA256",
@@ -279,6 +293,7 @@ mod tests {
         assert_eq!(consumed, buf.len());
         assert_eq!(raws.len(), 1);
         let obs = into_observation(raws.remove(0));
+        assert_eq!(obs.src.as_deref(), Some("10.0.0.1"));
         assert_eq!(obs.domain.as_deref(), Some("mail.example.com"));
         assert_eq!(obs.tls, "1.3");
         assert_eq!(obs.kx, "X25519MLKEM768");
@@ -291,6 +306,7 @@ mod tests {
             false,
             true,
             1.0,
+            "10.0.0.1",
             "",
             "TLSv12",
             "TLS_RSA_WITH_AES_256_GCM_SHA384",
@@ -309,6 +325,7 @@ mod tests {
             true,
             false,
             2.0,
+            "10.0.0.1",
             "a.b",
             "TLSv12",
             "TLS_RSA_WITH_AES_256_GCM_SHA384",
@@ -325,6 +342,7 @@ mod tests {
             true,
             1_700_000_000.5,
             1,
+            "10.0.0.2",
             "10.0.0.7",
             "mlkem768x25519-sha256",
             "chacha20-poly1305@openssh.com",
@@ -339,6 +357,7 @@ mod tests {
         let (mut raws, consumed) = decode_all(&buf);
         assert_eq!(consumed, buf.len());
         let obs = into_observation(raws.remove(0));
+        assert_eq!(obs.src.as_deref(), Some("10.0.0.2"));
         assert_eq!(obs.domain.as_deref(), Some("10.0.0.7"));
         assert_eq!(obs.tls, "SSH");
         assert_eq!(obs.kx, "mlkem768x25519-sha256");
@@ -352,11 +371,12 @@ mod tests {
 
     #[test]
     fn decodes_mixed_buffer() {
-        let mut buf = encode(false, true, 1.0, "a.b", "TLSv13", "C", "X25519");
+        let mut buf = encode(false, true, 1.0, "10.0.0.1", "a.b", "TLSv13", "C", "X25519");
         buf.extend(encode_ssh(
             true,
             2.0,
             1,
+            "10.0.0.2",
             "10.0.0.7",
             "curve25519-sha256",
             "C",
@@ -377,7 +397,9 @@ mod tests {
 
     #[test]
     fn malformed_tail_is_ignored() {
-        let mut buf = encode(false, false, 1.0, "a.b", "TLSv13", "C", "X25519");
+        let mut buf = encode(
+            false, false, 1.0, "10.0.0.1", "a.b", "TLSv13", "C", "X25519",
+        );
         buf.extend_from_slice(&[MAGIC_SSL, 0x00]); // truncated record
         let (raws, consumed) = decode_all(&buf);
         assert_eq!(raws.len(), 1);
@@ -387,7 +409,9 @@ mod tests {
     #[test]
     fn bad_magic_stops_walk() {
         let mut buf = vec![0x42, 0, 0, 0];
-        buf.extend_from_slice(&encode(false, false, 1.0, "a.b", "TLSv13", "C", "X25519"));
+        buf.extend_from_slice(&encode(
+            false, false, 1.0, "10.0.0.1", "a.b", "TLSv13", "C", "X25519",
+        ));
         let (raws, _) = decode_all(&buf);
         assert!(raws.is_empty());
     }
