@@ -1,8 +1,16 @@
 # Changelog
+## 0.7.9 - 2026-12-12
+
+### Bug Fixes
+- Disable redis backend and kerberos analyzer in the zeek build
+
 ## 0.7.8 - 2026-12-12
 
 ### Bug Fixes
 - Drop zeekjs and pin mac link to openssl@3
+
+### Miscellaneous Tasks
+- Release cryptotop version 0.7.8
 
 ## 0.7.7 - 2026-12-12
 
