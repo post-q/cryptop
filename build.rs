@@ -130,6 +130,17 @@ fn main() {
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR is unset"));
     let scripts_dir = out_dir.join("zeek-scripts");
     copy_tree(&install_dir.join("share/zeek"), &scripts_dir);
+    // cryptop surfaces zeek reporter errors in the UI; the ssh geolocation
+    // policy needs GeoIP mmdb files that ship with neither zeek nor cryptop,
+    // so every SSH session would print "Failed to open GeoIP location
+    // database". Drop its load from the site config (the only one).
+    let local = scripts_dir.join("site/local.zeek");
+    let body = std::fs::read_to_string(&local).expect("reading site/local.zeek");
+    let body: Vec<&str> = body
+        .lines()
+        .filter(|line| !line.contains("protocols/ssh/geo-data"))
+        .collect();
+    std::fs::write(&local, body.join("\n")).expect("writing site/local.zeek");
     println!(
         "cargo:rustc-env=CRYPTOPI_ZEEK_SCRIPTS_SRC={}",
         scripts_dir.display()
