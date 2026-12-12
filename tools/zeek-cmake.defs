@@ -20,6 +20,11 @@ DISABLE_PYTHON_BINDINGS=ON
 # zeekjs drags in libnode (v8/libuv), which is not part of the bundle link
 # set and breaks static mac builds; cryptop does not use it
 DISABLE_JAVASCRIPT=ON
+# the redis backend needs hiredis and the kerberos analyzer libkrb5; both
+# auto-enable on hosts that have them (brew) and their archives never reach
+# the bundle link set — libzeek_lib.a would end up with unresolved externals
+ENABLE_STORAGE_BACKEND_REDIS=OFF
+CMAKE_DISABLE_FIND_PACKAGE_LibKrb5=TRUE
 ZEEK_ENABLE_FUZZERS=OFF
 ENABLE_CLUSTER_BACKEND_ZEROMQ=OFF
 INSTALL_ZEEKCTL=OFF
