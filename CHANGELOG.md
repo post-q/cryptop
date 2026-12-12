@@ -1,4 +1,12 @@
 # Changelog
+## 0.7.16 - 2026-12-12
+
+### Bug Fixes
+- Masking fakes raw IP destinations too
+
+### Other
+- Gate crates.io publish on the GitHub release
+
 ## 0.7.15 - 2026-12-12
 
 ### Features
