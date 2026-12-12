@@ -1,4 +1,9 @@
 # Changelog
+## 0.7.15 - 2026-12-12
+
+### Features
+- SRC column with full-IP view for the selected row, htop-style text filter
+
 ## 0.7.14 - 2026-12-12
 
 ### Bug Fixes
