@@ -1,8 +1,16 @@
 # Changelog
+## 0.7.8 - 2026-12-12
+
+### Bug Fixes
+- Drop zeekjs and pin mac link to openssl@3
+
 ## 0.7.7 - 2026-12-12
 
 ### Bug Fixes
 - Link the zeek bundle on Apple ld64
+
+### Miscellaneous Tasks
+- Release cryptotop version 0.7.7
 
 ## 0.7.6 - 2026-12-11
 
