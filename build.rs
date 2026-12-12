@@ -176,14 +176,37 @@ fn main() {
         deps.push_str(&format!(" {}\n", archive.display()));
     }
     deps.push_str(")\n");
-    let link_script = out_dir.join("zeek-deps.ld");
-    std::fs::write(&link_script, deps).unwrap();
-    println!(
-        "cargo:rustc-link-arg=-Wl,--whole-archive,{}",
-        libzeek.display()
-    );
-    println!("cargo:rustc-link-arg=-Wl,--no-whole-archive");
-    println!("cargo:rustc-link-arg={}", link_script.display());
+    // Apple's ld64 knows neither GNU --whole-archive (force_load instead)
+    // nor GNU linker scripts (GROUP): there the dep archives are merged
+    // into one archive with libtool -static, which ld64 rescans like any
+    // other archive, giving the same cross-archive resolution as GROUP.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        let merged = out_dir.join("libzeek_deps.a");
+        let mut cmd = Command::new("libtool");
+        cmd.arg("-static").arg("-o").arg(&merged);
+        for line in deps.lines().filter(|l| l.starts_with(' ')) {
+            cmd.arg(line.trim());
+        }
+        let status = cmd
+            .status()
+            .unwrap_or_else(|e| panic!("failed to run libtool: {e}"));
+        if !status.success() {
+            panic!("libtool merge of zeek dependency archives failed");
+        }
+        println!("cargo:rustc-link-search=native={}", out_dir.display());
+        println!("cargo:rustc-link-lib=static=zeek_deps");
+        println!("cargo:rustc-link-arg=-force_load");
+        println!("cargo:rustc-link-arg={}", libzeek.display());
+    } else {
+        let link_script = out_dir.join("zeek-deps.ld");
+        std::fs::write(&link_script, deps).unwrap();
+        println!(
+            "cargo:rustc-link-arg=-Wl,--whole-archive,{}",
+            libzeek.display()
+        );
+        println!("cargo:rustc-link-arg=-Wl,--no-whole-archive");
+        println!("cargo:rustc-link-arg={}", link_script.display());
+    }
     // A bundle may carry system static archives in build/ (the builder
     // copies libpcap.a, libmaxminddb.a); they are already in the linker
     // group above and resolve those symbols, so the dynamic flag would
