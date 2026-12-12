@@ -6,6 +6,7 @@
 
 ### Miscellaneous Tasks
 - Release cryptotop version 0.7.16
+- Release cryptotop version 0.7.17
 
 ### Other
 - Gate crates.io publish on the GitHub release
