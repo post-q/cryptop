@@ -4,6 +4,9 @@
 ### Bug Fixes
 - Drop ssh geo-data load from the embedded site config
 
+### Miscellaneous Tasks
+- Release cryptotop version 0.7.14
+
 ## 0.7.13 - 2026-12-12
 
 ### Miscellaneous Tasks
