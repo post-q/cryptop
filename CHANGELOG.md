@@ -4,6 +4,9 @@
 ### Bug Fixes
 - Find the zeek install dir across cargo build-script layouts
 
+### Miscellaneous Tasks
+- Release cryptotop version 0.7.10
+
 ## 0.7.9 - 2026-12-12
 
 ### Bug Fixes
