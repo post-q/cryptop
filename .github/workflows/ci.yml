@@ -32,7 +32,12 @@ jobs:
   clippy:
     runs-on: ubuntu-latest
     steps:
+      # build.rs compiles the sqlite amalgamation from vendor/zeek in
+      # every build, feature or not, so the checkout needs the
+      # submodule even here.
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
