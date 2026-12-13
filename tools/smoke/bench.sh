@@ -57,10 +57,12 @@ if [ ! -s "$WORK/bench.pcap" ]; then
 fi
 
 # cryptop shares the server's netns; captures eth0 during the replay.
-docker run --rm --name cpt-cpt --network container:cpt-srv \
+docker run --rm -t --name cpt-cpt --network container:cpt-srv \
   -v "$WORK:/out" -v "$MNT_BIN:/usr/local/bin/cryptop:ro" \
   -v "$MNT_ZEEK:$MNT_ZEEK:ro" \
   -e BENCH_SECS=$SECS -e BENCH_WARMUP=$WARMUP \
+  ${CRYPTOPI_REPORT:+-e CRYPTOPI_REPORT=1} \
+  ${CRYPTOPI_TRACE:+-e CRYPTOPI_TRACE=1} \
   cryptop-smoke:latest /out/bench-cryptop.sh >/dev/null &
 CPT=$!
 sleep "$WARMUP"

@@ -24,6 +24,7 @@ WORK=$(mktemp -d /tmp/cpt-smoke-XXXX)
 cp tools/smoke/drive.sh "$WORK/drive.sh"
 docker run --rm -t --cap-add NET_RAW \
   ${CRYPTOPI_TRACE:+-e CRYPTOPI_TRACE=1} \
+  ${CRYPTOPI_REPORT:+-e CRYPTOPI_REPORT=1} \
   -v "$MNT_BIN:/usr/local/bin/cryptop:ro" \
   -v "$MNT_ZEEK:$MNT_ZEEK:ro" \
   -v "$WORK:/out" \
