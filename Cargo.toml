@@ -33,6 +33,8 @@ stats = ["embedded-zeek"]
 
 [dependencies]
 ratatui = "0.30"
+arrow = { version = "60", default-features = false }
+parquet = { version = "60", default-features = false, features = ["arrow", "snap"] }
 crossterm = "0.29"
 clap = { version = "4", features = ["derive"] }
 libc = "0.2"

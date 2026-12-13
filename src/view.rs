@@ -136,6 +136,87 @@ impl Distribution {
     }
 }
 
+/// One key-exchange row of the report panel's per-group table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KxRow {
+    pub kx: String,
+    pub conns: u64,
+    pub fg: Rgb,
+}
+
+/// The report-mode body: summary counters, the per-key-exchange
+/// table, and the storage state.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReportPanel {
+    /// All ingested connections, classified or not.
+    pub records: u64,
+    /// Connections per minute over the trailing minute.
+    pub rate: Option<u64>,
+    pub domains: u64,
+    /// Per-key-exchange rows, largest first (session cut).
+    pub kx_rows: Vec<KxRow>,
+    /// Groups beyond the row cap.
+    pub more_groups: usize,
+    /// Domains touched but not yet flushed.
+    pub dirty: usize,
+    /// Bytes persisted under the chunk dir.
+    pub storage_bytes: u64,
+    /// Local `HH:MM` of the next timed flush.
+    pub next_save: Option<String>,
+    pub dir: String,
+    /// Flush or replay error, if any.
+    pub error: Option<String>,
+}
+
+/// Thousands separators: `12842913` → `12,842,913`.
+pub fn fmt_thousands(mut n: u64) -> String {
+    if n == 0 {
+        return "0".to_string();
+    }
+    let mut groups = Vec::new();
+    while n > 0 {
+        groups.push(format!("{:03}", n % 1000));
+        n /= 1000;
+    }
+    let last = groups.pop().unwrap();
+    let mut out = last.trim_start_matches('0').to_string();
+    if out.is_empty() {
+        out.push('0');
+    }
+    for g in groups.into_iter().rev() {
+        out.push(',');
+        out.push_str(&g);
+    }
+    out
+}
+
+/// Binary byte units, one decimal: `2.4 GiB`, `512 MiB`, `18 KiB`.
+pub fn fmt_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+/// Uptime compactly: `04d 12h` beyond a day, clock-style `00:48`
+/// (hours:minutes) within it.
+pub fn fmt_uptime(elapsed: std::time::Duration) -> String {
+    let secs = elapsed.as_secs();
+    if secs >= 86_400 {
+        format!("{:02}d {}h", secs / 86_400, (secs % 86_400) / 3600)
+    } else {
+        format!("{:02}:{:02}", secs / 3600, (secs % 3600) / 60)
+    }
+}
+
 /// One label/value line of a modal section.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModalRow {
@@ -327,6 +408,13 @@ pub struct ViewModel {
     pub header_text: String,
     pub header: Vec<Cell>,
     pub distribution: Distribution,
+    /// The distribution's measurement basis shown after the bar:
+    /// "Observed KX configurations", or "Observed KX domains" in
+    /// report mode.
+    pub distribution_label: String,
+    /// Report-mode counters panel; `None` in normal mode. When set,
+    /// the table body is not rendered.
+    pub report: Option<ReportPanel>,
     pub col_header: Vec<Cell>,
     /// All rows in sort order; `selected` marks the highlighted one.
     pub rows: Vec<RowView>,
@@ -555,6 +643,18 @@ pub fn cut(text: &str, width: usize) -> String {
         cut
     } else {
         chars[..width].iter().collect()
+    }
+}
+
+/// Unix seconds in local time as `HH:MM` (used for the next save).
+pub fn format_clock(ts: f64) -> String {
+    let secs = ts.floor();
+    if !secs.is_finite() {
+        return "?".to_string();
+    }
+    match chrono::Local.timestamp_opt(secs as i64, 0).single() {
+        Some(time) => time.format("%H:%M").to_string(),
+        None => "?".to_string(),
     }
 }
 

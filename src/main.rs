@@ -1,5 +1,6 @@
 //! cryptop: a terminal table of TLS key exchanges from a Zeek JSON ssl.log.
 
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -22,6 +23,9 @@ extern "C" fn on_termination_signal(_: i32) {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    // The bench harness drives report mode through the environment so
+    // the container build needs no CLI change (see tools/smoke).
+    let report = cli.report || std::env::var_os("CRYPTOPI_REPORT").is_some();
 
     let mut app = match &cli.log {
         None => {
@@ -40,11 +44,24 @@ fn main() -> ExitCode {
                 eprintln!("error: cannot read {}: {}", log.display(), e);
                 return ExitCode::from(1);
             }
-            let mut app = App::new(log.clone(), cli.interval);
-            app.poll();
-            app
+            App::new(log.clone(), cli.interval)
         }
     };
+
+    if report {
+        let dir = cli
+            .dir
+            .clone()
+            .or_else(|| std::env::var_os("CRYPTOPI_REPORT_DIR").map(PathBuf::from))
+            .unwrap_or_else(default_report_dir);
+        app.enable_report(dir);
+    }
+
+    // Log mode reads the existing content once, after report mode has
+    // been enabled so the store sees it.
+    if cli.log.is_some() {
+        app.poll();
+    }
 
     // ratatui::init enters the alternate screen and raw mode and
     // installs a panic hook that restores the terminal. Mouse capture
@@ -187,6 +204,22 @@ fn main() -> ExitCode {
 
 fn width_of(term: &ratatui::DefaultTerminal) -> usize {
     term.size().map(|s| s.width as usize).unwrap_or(80)
+}
+
+/// Report-mode storage default: under the XDG state home, a directory
+/// of its own so `--dir` overrides stay clean.
+fn default_report_dir() -> PathBuf {
+    let base = match std::env::var_os("XDG_STATE_HOME") {
+        Some(p) if !p.is_empty() && Path::new(&p).is_absolute() => PathBuf::from(p),
+        _ => dirs_home().join(".local/state"),
+    };
+    base.join("cryptop/pq-audit")
+}
+
+fn dirs_home() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/"))
 }
 
 /// Capture mode: validates interface + privileges, starts the embedded

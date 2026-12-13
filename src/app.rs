@@ -3,11 +3,14 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::time::Instant;
 
 use crate::reader::{LogReader, Notice};
 use crate::record::{self};
+use crate::report::Report;
 use crate::view::{
-    self, ACCENT, AMBER, BORDER, Cell, Distribution, MINT, MUTED, RED, RowView, TEXT, ViewModel,
+    self, ACCENT, AMBER, BORDER, Cell, Distribution, MINT, MUTED, RED, ReportPanel, RowView, TEXT,
+    ViewModel,
 };
 
 /// Screen rows above the table body: header, blank, distribution,
@@ -96,6 +99,11 @@ pub struct App {
     modal_scroll: usize,
     /// Highest legal modal scroll offset, as of the last view model.
     modal_max_scroll: usize,
+    /// When the app started, for the report header's uptime.
+    started: Instant,
+    /// Set in report mode: ingest goes to the PQ audit store and the
+    /// table body is replaced by the counters panel.
+    report: Option<Report>,
 }
 
 /// What App polls in sensor mode. Implemented by the embedded-zeek sensor;
@@ -134,6 +142,8 @@ impl App {
             top: 0,
             modal_scroll: 0,
             modal_max_scroll: 0,
+            report: None,
+            started: Instant::now(),
         }
     }
 
@@ -159,10 +169,24 @@ impl App {
             top: 0,
             modal_scroll: 0,
             modal_max_scroll: 0,
+            report: None,
+            started: Instant::now(),
         };
         // Seed the status line with the sensor's first notice.
         app.notice = app.sensor.as_mut().unwrap().notice();
         app
+    }
+
+    /// Report mode: ingest feeds the PQ audit store instead of the row
+    /// map, and existing chunks are replayed into it. Storage happens
+    /// only in this mode; `dir` comes from `-d` or the state default.
+    pub fn enable_report(&mut self, dir: PathBuf) {
+        let (report, replayed) = Report::open(dir, true);
+        let replayed = replayed.or_else(|| report.last_error().map(str::to_string));
+        if let Some(n) = replayed {
+            self.notice = Some(n);
+        }
+        self.report = Some(report);
     }
 
     /// Read newly observed connections. Returns true when anything on
@@ -198,18 +222,33 @@ impl App {
         for line in &lines {
             if let Some(observation) = record::parse(line) {
                 changed = true;
-                added |= self.ingest(observation);
+                added |= self.absorb(observation);
             }
         }
         for line in &ssh_lines {
             if let Some(observation) = record::parse_ssh(line) {
                 changed = true;
-                added |= self.ingest(observation);
+                added |= self.absorb(observation);
             }
         }
         for observation in observations {
             changed = true;
-            added |= self.ingest(observation);
+            added |= self.absorb(observation);
+        }
+
+        if let Some(report) = self.report.as_mut() {
+            let before = report.chunks_written();
+            if let Some(err) = report.flush_if_due() {
+                changed = true;
+                self.notice = Some(err);
+            } else if report.chunks_written() != before {
+                changed = true;
+                self.notice = None;
+            }
+            if let Some(err) = report.beat_if_due() {
+                changed = true;
+                self.notice = Some(err);
+            }
         }
 
         if added {
@@ -217,6 +256,17 @@ impl App {
         }
         self.normalize_selection();
         changed
+    }
+
+    /// Routes one observation: the report store in report mode, the
+    /// exploded row map otherwise. Returns true when the display data
+    /// changed.
+    fn absorb(&mut self, observation: record::Observation) -> bool {
+        if let Some(report) = self.report.as_mut() {
+            report.ingest(&observation);
+            return true;
+        }
+        self.ingest(observation)
     }
 
     /// Aggregates one observation into the map. Returns true when a row
@@ -320,6 +370,11 @@ impl App {
     /// Handle one key. `page` is the number of visible rows. Returns
     /// true when the screen changed.
     pub fn on_key(&mut self, key: Key, page: usize) -> bool {
+        // Report mode has no rows: navigation, filter, masking and
+        // detail keys have no target.
+        if self.report.is_some() {
+            return false;
+        }
         // While the filter prompt is open, printable characters edit
         // the text live; `Enter` keeps the filter, `Esc` clears it.
         // Navigation and other keys have no effect.
@@ -450,6 +505,9 @@ impl App {
 
     /// Build the view model for a terminal of `width` × `height`.
     pub fn view_model(&mut self, width: usize, height: usize) -> ViewModel {
+        if self.report.is_some() {
+            return self.report_view_model(width, height);
+        }
         let longest_kx = self
             .shown
             .iter()
@@ -632,45 +690,7 @@ impl App {
                 underline: false,
             }]);
         }
-        let stats_text = segments
-            .iter()
-            .map(|cells| {
-                cells
-                    .iter()
-                    .map(|c| c.text.clone())
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
-            .collect::<Vec<_>>()
-            .join(" · ");
-        let header_text = format!("cryptop │ {stats_text}");
-        let mut header: Vec<Cell> = vec![Cell {
-            text: "cryptop".to_string(),
-            fg: ACCENT,
-            bold: true,
-            italic: false,
-            underline: true,
-        }];
-        // A quiet divider separates the application identity from the
-        // runtime statistics.
-        header.push(Cell {
-            text: " │ ".to_string(),
-            fg: BORDER,
-            bold: false,
-            italic: false,
-            underline: false,
-        });
-        for (si, segment) in segments.iter().enumerate() {
-            if si > 0 {
-                header.push(Cell::muted(" · "));
-            }
-            for (ci, cell) in segment.iter().enumerate() {
-                if ci > 0 {
-                    header.push(Cell::muted(" "));
-                }
-                header.push(cell.clone());
-            }
-        }
+        let (header, header_text) = build_header(segments);
 
         let mut distribution = Distribution::default();
         for key in self.map.keys() {
@@ -687,6 +707,8 @@ impl App {
             header_text,
             header,
             distribution,
+            distribution_label: "Observed KX configurations".to_string(),
+            report: None,
             col_header: col_header_cells(),
             rows,
             footer: footer_cells(self.filter_edit.as_deref()),
@@ -697,6 +719,89 @@ impl App {
             visible,
             total,
             too_narrow: widths.too_narrow,
+            widths,
+        }
+    }
+
+    /// The report-mode view model: same chrome, an audit body instead
+    /// of the table: summary counters, the per-key-exchange table and
+    /// the storage state. No rows are rendered at any domain count.
+    fn report_view_model(&mut self, width: usize, height: usize) -> ViewModel {
+        let report = self.report.as_mut().unwrap();
+        let totals = report.totals();
+        let mut segments: Vec<Vec<Cell>> = vec![
+            vec![Cell::text(self.log_display.clone())],
+            vec![
+                Cell::muted("Uptime"),
+                Cell::text(view::fmt_uptime(self.started.elapsed())),
+            ],
+        ];
+        if let Some(error) = report.last_error() {
+            segments.push(vec![
+                Cell::muted("persistence"),
+                Cell::text(error.to_string()),
+            ]);
+        }
+        if let Some(notice) = &self.notice {
+            segments.push(vec![Cell::text(notice.clone())]);
+        }
+        let (header, header_text) = build_header(segments);
+
+        // Per-key-exchange cut of this session, coloured by the class
+        // the group belongs to; the store merges RESUMED and UNKNOWN
+        // into one Unknown group.
+        let (rows, more) = report.kx_rows(12);
+        let kx_rows = rows
+            .into_iter()
+            .map(|(kx, conns)| {
+                let fg = if kx == "Unknown" {
+                    MUTED
+                } else if record::is_hybrid(&kx) {
+                    MINT
+                } else {
+                    AMBER
+                };
+                view::KxRow { kx, conns, fg }
+            })
+            .collect();
+        let panel = ReportPanel {
+            records: totals.records,
+            rate: report.rate_per_min(),
+            // Exact across runs: first-sight events in meta.db plus
+            // this session's unflushed first sights.
+            domains: report.known_all_time(),
+            kx_rows,
+            more_groups: more,
+            dirty: report.dirty_len(),
+            storage_bytes: report.storage_bytes(),
+            next_save: Some(view::format_clock(report.next_flush_ts() as f64)),
+            dir: report.dir().display().to_string(),
+            error: report.last_error().map(str::to_string),
+        };
+        // The class distribution lives in the body rows now.
+        let distribution = Distribution::default();
+
+        // Same chrome geometry; the body area stays unused for rows.
+        let chrome = ROWS_TOP + 2;
+        let visible = height.saturating_sub(chrome).max(1);
+        let widths = view::widths(width, 0, 0);
+
+        ViewModel {
+            header_text,
+            header,
+            distribution,
+            distribution_label: "Observed KX domains".to_string(),
+            report: Some(panel),
+            col_header: Vec::new(),
+            rows: Vec::new(),
+            footer: report_footer(),
+            modal: None,
+            modal_view: None,
+            selected: None,
+            top: 0,
+            visible,
+            total: 0,
+            too_narrow: None,
             widths,
         }
     }
@@ -954,6 +1059,68 @@ fn col_header_cells() -> Vec<Cell> {
     ]
 }
 
+/// Header cells shared by both modes: app identity plus the runtime
+/// statistics, joined with quiet dividers. Returns the styled cells
+/// and their plain text.
+fn build_header(segments: Vec<Vec<Cell>>) -> (Vec<Cell>, String) {
+    let stats_text = segments
+        .iter()
+        .map(|cells| {
+            cells
+                .iter()
+                .map(|c| c.text.clone())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let header_text = format!("cryptop │ {stats_text}");
+    let mut header: Vec<Cell> = vec![Cell {
+        text: "cryptop".to_string(),
+        fg: ACCENT,
+        bold: true,
+        italic: false,
+        underline: true,
+    }];
+    // A quiet divider separates the application identity from the
+    // runtime statistics.
+    header.push(Cell {
+        text: " │ ".to_string(),
+        fg: BORDER,
+        bold: false,
+        italic: false,
+        underline: false,
+    });
+    for (si, segment) in segments.iter().enumerate() {
+        if si > 0 {
+            header.push(Cell::muted(" · "));
+        }
+        for (ci, cell) in segment.iter().enumerate() {
+            if ci > 0 {
+                header.push(Cell::muted(" "));
+            }
+            header.push(cell.clone());
+        }
+    }
+    (header, header_text)
+}
+
+/// The report-mode footer: no table keys exist, only the mode hint.
+fn report_footer() -> Vec<Cell> {
+    vec![
+        Cell {
+            fg: ACCENT,
+            ..Cell::plain("--report")
+        },
+        Cell::muted(" audit  "),
+        Cell {
+            fg: ACCENT,
+            ..Cell::plain("q")
+        },
+        Cell::muted(" quit"),
+    ]
+}
+
 /// The footer keyboard hints, or the filter prompt while it is open:
 /// the text under edit plus a block cursor.
 fn footer_cells(editing: Option<&str>) -> Vec<Cell> {
@@ -986,4 +1153,69 @@ fn footer_cells(editing: Option<&str>) -> Vec<Cell> {
         cells.push(Cell::muted(format!(" {desc}")));
     }
     cells
+}
+
+#[cfg(test)]
+mod report_seam_tests {
+    use super::*;
+    use crate::record::Observation;
+
+    struct FakeSensor {
+        obs: Vec<Observation>,
+    }
+    impl SensorSource for FakeSensor {
+        fn drain(&mut self) -> Vec<Observation> {
+            std::mem::take(&mut self.obs)
+        }
+        fn notice(&mut self) -> Option<String> {
+            None
+        }
+        fn display(&self) -> String {
+            "fake:eth0".into()
+        }
+    }
+
+    fn obs(ts: f64, domain: &str, kx: &str) -> Observation {
+        Observation {
+            ts,
+            src: Some("10.0.0.1".into()),
+            domain: Some(domain.into()),
+            proto: record::Proto::Ssh,
+            tls: "1.3".into(),
+            kx: kx.into(),
+            cipher: "?".into(),
+            ssh: None,
+        }
+    }
+
+    #[test]
+    fn sensor_report_mode_ingests_drained_observations() {
+        let mut app = App::with_sensor(
+            Box::new(FakeSensor {
+                obs: vec![
+                    obs(1.0, "a.example", "X25519"),
+                    obs(2.0, "b.example", "X25519MLKEM768"),
+                ],
+            }),
+            5,
+        );
+        app.enable_report(std::env::temp_dir());
+        assert!(app.poll(), "ingest must flag change");
+        let vm = app.view_model(100, 30);
+        let panel = vm.report.unwrap();
+        assert_eq!(
+            panel.records, 2,
+            "drained observations must reach the report store"
+        );
+        assert_eq!(panel.domains, 2);
+        assert_eq!(panel.storage_bytes, 0);
+        assert_eq!(panel.kx_rows.len(), 2, "one row per key-exchange group");
+        // Both groups have one conn; the tie sorts by name.
+        assert_eq!(panel.kx_rows[0].kx, "X25519");
+        assert_eq!(panel.kx_rows[0].conns, 1);
+        assert_eq!(panel.kx_rows[1].kx, "X25519MLKEM768");
+        assert_eq!(panel.kx_rows[1].conns, 1);
+        assert!(panel.next_save.is_some());
+        assert_eq!(vm.header_text, "cryptop │ fake:eth0 · Uptime 00:00");
+    }
 }

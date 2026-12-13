@@ -6,8 +6,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState};
 
 use crate::view::{
-    ACCENT, AMBER, BG, BORDER, Cell, Distribution, MINT, MUTED, ModalContent, Rgb, SELECT,
-    ViewModel, Widths,
+    ACCENT, AMBER, BG, BORDER, Cell, Distribution, MINT, MUTED, ModalContent, RED, ReportPanel,
+    Rgb, SELECT, TEXT, ViewModel, Widths,
 };
 
 pub fn draw(f: &mut ratatui::Frame, vm: &ViewModel) {
@@ -22,15 +22,22 @@ pub fn draw(f: &mut ratatui::Frame, vm: &ViewModel) {
     // Header: application identity and runtime statistics, with a
     // blank line of breathing room under it.
     f.render_widget(Paragraph::new(line(&vm.header)), rect(x, y, width, 1));
-    y += 2;
-    f.render_widget(
-        Paragraph::new(distribution_line(
-            &vm.distribution,
-            usize::from(width.saturating_sub(2 * x)),
-        )),
-        rect(x, y, width, 1),
-    );
-    y += 1;
+    if vm.report.is_some() {
+        // The audit body starts directly under the header: compact by
+        // design, no breathing line.
+        y += 1;
+    } else {
+        y += 2;
+        f.render_widget(
+            Paragraph::new(distribution_line(
+                &vm.distribution,
+                &vm.distribution_label,
+                usize::from(width.saturating_sub(2 * x)),
+            )),
+            rect(x, y, width, 1),
+        );
+        y += 1;
+    }
     f.render_widget(rule(width), rect(x, y, width, 1));
     y += 1;
 
@@ -38,7 +45,9 @@ pub fn draw(f: &mut ratatui::Frame, vm: &ViewModel) {
     let sep_y = area.y.saturating_add(area.height.saturating_sub(2));
     let body = rect(x, y, width, sep_y.saturating_sub(y));
 
-    if let Some(needed) = vm.too_narrow {
+    if let Some(panel) = &vm.report {
+        draw_report_panel(f, panel, body);
+    } else if let Some(needed) = vm.too_narrow {
         let message = Span::styled(
             format!("terminal too narrow: needs {needed} columns"),
             muted_on_bg(),
@@ -301,16 +310,170 @@ fn rule(width: u16) -> Line<'static> {
 }
 
 /// Compact distribution of key-exchange types over aggregated rows,
-/// labelled with its measurement basis. The bar shrinks when the
-/// label needs the room, so the text is never clipped.
-fn distribution_line(d: &Distribution, width: usize) -> Line<'static> {
+/// labelled with its measurement basis. The bar is a fixed 24 cells
+/// (only shrinking when the label needs the room, so the text is
+/// never clipped); its segments always span that full width and show
+/// the current shares, even when little data has arrived.
+///
+/// The report-mode body: a deliberately compact audit panel. Summary
+/// counters with their observation windows, a per-key-exchange table
+/// on a fixed 0–100% bar scale, the class legend, and storage pinned
+/// to the bottom of the terminal as operational metadata. No rows, no
+/// selection, no scrollbar at any domain count.
+fn draw_report_panel(f: &mut ratatui::Frame, panel: &ReportPanel, area: Rect) {
+    use crate::view::{fmt_bytes, fmt_thousands};
+    let muted = |s: &str| Span::styled(s.to_string(), muted_on_bg());
+    let styled =
+        |s: &str, fg: Rgb| Span::styled(s.to_string(), Style::new().fg(color(fg)).bg(color(BG)));
+    let pad = |s: &str, w: usize| {
+        let n = s.chars().count();
+        format!("{s}{}", " ".repeat(w.saturating_sub(n)))
+    };
+    let ralign = |s: &str, w: usize| {
+        let n = s.chars().count();
+        format!("{}{}", " ".repeat(w.saturating_sub(n)), s)
+    };
+    let width = area.width as usize;
+    let mut lines: Vec<Line<'static>> = Vec::new();
+
+    // Summary. The windows differ and say so: connections count this
+    // session, domains accumulate across runs (chunks are replayed).
+    let rate = panel
+        .rate
+        .filter(|r| *r > 0)
+        .map(|r| format!(" (+{}/min)", fmt_thousands(r)))
+        .unwrap_or_default();
+    lines.push(Line::from(vec![
+        muted(" "),
+        muted("Connections"),
+        styled(&format!("{:>9}", fmt_thousands(panel.records)), TEXT),
+        muted(" (session)"),
+        muted(&rate),
+        muted("      "),
+        muted("Known domains"),
+        styled(&format!("{:>7}", fmt_thousands(panel.domains)), TEXT),
+        muted(" (all time)"),
+    ]));
+    lines.push(Line::from(""));
+
+    // Column widths: the name column fits the longest group in full
+    // whenever the terminal allows it; the bar scales with the width
+    // but keeps one consistent 0–100% scale for every row.
+    let count_w = panel
+        .kx_rows
+        .iter()
+        .map(|r| fmt_thousands(r.conns).len())
+        .max()
+        .unwrap_or(5)
+        .max(5);
+    let name_max = panel
+        .kx_rows
+        .iter()
+        .map(|r| r.kx.chars().count())
+        .max()
+        .unwrap_or(11)
+        .max(11);
+    // Line shape: " " name " " bar "  " count "  " share(6).
+    const FIXED: usize = 1 + 1 + 2 + 2 + 6;
+    let bar_w = width
+        .saturating_sub(FIXED + name_max + count_w)
+        .clamp(8, 40);
+    let name_w = name_max.min(width.saturating_sub(FIXED + bar_w + count_w));
+    lines.push(Line::from(vec![
+        muted(" "),
+        muted(&pad("Key exchange", name_w)),
+        muted(" "),
+        muted(&pad("Distribution", bar_w)),
+        muted("  "),
+        muted(&ralign("Count", count_w)),
+        muted("  "),
+        muted(&ralign("Share", 6)),
+    ]));
+    let total = panel.records.max(1);
+    for row in &panel.kx_rows {
+        let permille = row.conns * 1000 / total;
+        let share = format!("{}.{:01}%", permille / 10, permille % 10);
+        // 0–100% scale: share × bar width, rounded; at least one
+        // block for any group present.
+        let blocks = (row.conns * bar_w as u64 / total) as usize;
+        let blocks = blocks.max(1).min(bar_w);
+        let bar = "█".repeat(blocks);
+        lines.push(Line::from(vec![
+            muted(" "),
+            styled(&pad(&crate::view::cut(&row.kx, name_w), name_w), row.fg),
+            muted(" "),
+            styled(&pad(&bar, bar_w), row.fg),
+            muted("  "),
+            styled(&ralign(&fmt_thousands(row.conns), count_w), TEXT),
+            muted("  "),
+            styled(&ralign(&share, 6), TEXT),
+        ]));
+    }
+    if panel.more_groups > 0 {
+        lines.push(Line::from(vec![
+            muted(" "),
+            muted(&format!("+ {} more key-exchange groups", panel.more_groups)),
+        ]));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        muted(" "),
+        styled("■", AMBER),
+        muted(" Classical   "),
+        styled("■", MINT),
+        muted(" Hybrid"),
+    ]));
+
+    // Storage is operational metadata: pinned to the bottom two rows,
+    // under whatever the body shows, just above the footer rule.
+    let mut storage = vec![
+        muted(" "),
+        muted("Storage"),
+        styled(&format!("{:>10}", fmt_bytes(panel.storage_bytes)), TEXT),
+        muted(" · Pending "),
+        styled(&fmt_thousands(panel.dirty as u64), TEXT),
+        muted(" · Next save "),
+        styled(panel.next_save.as_deref().unwrap_or("—"), TEXT),
+    ];
+    if let Some(error) = &panel.error {
+        storage.push(muted(" · "));
+        storage.push(styled(error, RED));
+    }
+    let storage_y = area.y + area.height.saturating_sub(2);
+    let main_h = storage_y.saturating_sub(area.y);
+    if main_h > 0 {
+        f.render_widget(
+            Paragraph::new(lines),
+            rect(area.x, area.y, area.width, main_h),
+        );
+    }
+    f.render_widget(
+        Paragraph::new(Line::from(storage)),
+        rect(area.x, storage_y, area.width, 1),
+    );
+    f.render_widget(
+        Paragraph::new(Line::from(vec![
+            muted(" "),
+            muted(&crate::view::cut(&panel.dir, width.saturating_sub(2))),
+        ])),
+        rect(area.x, storage_y + 1, area.width, 1),
+    );
+}
+
+fn distribution_line(d: &Distribution, label: &str, width: usize) -> Line<'static> {
     let total = d.total();
     let muted = muted_on_bg();
     if total == 0 {
-        return Line::from(Span::styled("no key-exchange groups observed", muted));
+        let empty = if label.contains("domains") {
+            "no domains observed yet"
+        } else {
+            "no key-exchange groups observed"
+        };
+        return Line::from(Span::styled(empty, muted));
     }
     let text = format!(
-        "Observed KX configurations · Hybrid {} ({}) · Classical {} ({}) · Other {} ({})",
+        "{} · Post-quantum {} ({}) · Classical {} ({}) · Other {} ({})",
+        label,
         d.hybrid,
         share(d.hybrid, total),
         d.classical,
@@ -319,10 +482,7 @@ fn distribution_line(d: &Distribution, width: usize) -> Line<'static> {
         share(d.other, total),
     );
     // " ", bar, two spaces, then the text.
-    let bar = width
-        .saturating_sub(text.chars().count() + 3)
-        .min(24)
-        .min(total);
+    let bar = width.saturating_sub(text.chars().count() + 3).min(24);
     let hybrid = d.hybrid * bar / total;
     let classical = d.classical * bar / total;
     let other = bar - hybrid - classical;

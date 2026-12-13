@@ -24,4 +24,14 @@ pub struct Cli {
     /// Seconds between refreshes, a whole number of 1 or more
     #[arg(short = 'i', long = "interval", default_value_t = 5, value_parser = clap::value_parser!(u64).range(1..))]
     pub interval: u64,
+
+    /// PQ audit report mode: counters instead of the domain table,
+    /// persisted as Parquet chunks. Storage happens only in this mode.
+    #[arg(long = "report")]
+    pub report: bool,
+
+    /// Directory for report-mode Parquet chunks (only meaningful
+    /// with --report)
+    #[arg(short = 'd', long = "dir")]
+    pub dir: Option<PathBuf>,
 }

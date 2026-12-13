@@ -1,7 +1,9 @@
 pub mod app;
 pub mod cli;
+pub mod meta;
 pub mod reader;
 pub mod record;
+pub mod report;
 pub mod sensor;
 pub mod tui;
 pub mod view;
