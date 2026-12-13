@@ -189,6 +189,17 @@ impl App {
         self.report = Some(report);
     }
 
+    /// Final flush at shutdown: pending first sights must reach the
+    /// chunk store, or every run shorter than the flush interval
+    /// loses its domains from the all-time count.
+    pub fn flush_on_exit(&mut self) {
+        if let Some(report) = self.report.as_mut() {
+            if let Some(err) = report.flush_now() {
+                self.notice = Some(err);
+            }
+        }
+    }
+
     /// Read newly observed connections. Returns true when anything on
     /// screen changed.
     pub fn poll(&mut self) -> bool {

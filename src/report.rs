@@ -551,6 +551,19 @@ impl Report {
         if due { self.flush_chunk() } else { None }
     }
 
+    /// Flushes anything pending unconditionally: called at shutdown so
+    /// a short run's first sights still reach the store — the
+    /// all-time counter (`meta.db` first-sight total plus this
+    /// session's unflushed) is previous + current only if current
+    /// never dies with the process. No-op when nothing is dirty.
+    pub fn flush_now(&mut self) -> Option<String> {
+        if self.dirty.is_empty() {
+            None
+        } else {
+            self.flush_chunk()
+        }
+    }
+
     /// Writes one chunk from the dirty set. The event `ts` is wall
     /// clock: the moment knowledge about each domain was written.
     /// Whole-file write: buffer, fsync, rename; a crash leaves at most

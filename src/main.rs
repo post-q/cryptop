@@ -195,6 +195,11 @@ fn main() -> ExitCode {
         }
     }
 
+    // Persist pending first sights before the run ends: every run
+    // shorter than the flush interval otherwise loses its domains
+    // from the all-time count.
+    app.flush_on_exit();
+
     // Mouse capture must be disabled explicitly before the terminal
     // is restored.
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableMouseCapture);
