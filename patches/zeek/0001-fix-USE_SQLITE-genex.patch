@@ -1,0 +1,22 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 1dfb955e..b52dae89 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -413,7 +413,7 @@ set(MAIN_SRCS
+     digest.h)
+ 
+ set(THIRD_PARTY_SRCS
+-    $<$<BOOL:USE_SQLITE>:3rdparty/sqlite3.c>
++    $<$<BOOL:${USE_SQLITE}>:3rdparty/sqlite3.c>
+     3rdparty/ConvertUTF.c
+     3rdparty/bsd-getopt-long.c
+     3rdparty/in_cksum.cc
+@@ -716,7 +716,7 @@ install(
+           ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/modp_numtoa.h
+           ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/patricia.h
+           ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/setsignal.h
+-          $<$<BOOL:USE_SQLITE>:${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/sqlite3.h>
++          $<$<BOOL:${USE_SQLITE}>:${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/sqlite3.h>
+           ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty/doctest.h
+     DESTINATION include/zeek/3rdparty)
+ 

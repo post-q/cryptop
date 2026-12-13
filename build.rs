@@ -12,6 +12,30 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
+    // The report store's metadata sidecar (src/meta.rs) is a plain FFI
+    // client of SQLite. We compile the same amalgamation zeek vendors
+    // (vendor/zeek/src/3rdparty/sqlite3.c), unconditionally — `--report`
+    // works without the embedded-zeek feature — so exactly one SQLite
+    // lands in the binary. Zeek's own copy is excluded at configure
+    // time via patches/zeek (its USE_SQLITE generator expressions are
+    // broken upstream) and broker's copy is stripped in the source
+    // path; both resolve from ours. See the sqlite3.c.o strip below
+    // for the stale-bundle defense.
+    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let sqlite_src = manifest.join("vendor/zeek/src/3rdparty/sqlite3.c");
+    println!("cargo:rerun-if-changed={}", sqlite_src.display());
+    if !sqlite_src.is_file() {
+        panic!(
+            "{} missing: the vendor/zeek submodule is not checked out",
+            sqlite_src.display()
+        );
+    }
+    cc::Build::new()
+        .file(&sqlite_src)
+        .define("SQLITE_THREADSAFE", "1")
+        .define("SQLITE_OMIT_LOAD_EXTENSION", "1")
+        .warnings(false)
+        .compile("sqlite3_cryptop");
     if env::var("CARGO_FEATURE_EMBEDDED_ZEEK").is_err() {
         return;
     }
@@ -24,7 +48,6 @@ fn main() {
     println!("cargo:rerun-if-changed=vendor/zeek/src/CMakeLists.txt");
     println!("cargo:rerun-if-changed=vendor/zeek/scripts/CMakeLists.txt");
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
-    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     // Prebuilt bundle (specs/prebuilt-zeek-ci.md): when CRYPTOPI_ZEEK_PREBUILT
     // points at a bundle — `build/` holding the cmake build tree's static
     // archives and `zeek-install/` holding headers plus the scripts tree —
@@ -69,6 +92,36 @@ fn main() {
         // The defines shared with .github/zeek-builder.Dockerfile (the prebuilt
         // bundle) live in tools/zeek-cmake.defs so the two build paths cannot
         // drift; only host-derived settings are passed here.
+        // Configure-time dependency selection: zeek's USE_SQLITE exclusion
+        // is broken upstream — `$<$<BOOL:USE_SQLITE>:...>` sees the literal
+        // string (always true) instead of the option value — so the sqlite
+        // amalgamation is compiled into every archive regardless. The small
+        // explicit patch in patches/zeek fixes the two generator expressions;
+        // applied to the submodule working tree (leaves it dirty by design;
+        // the pinned sha never changes). Upstream master still has the bug
+        // (2026-12); drop this when it is fixed there.
+        let zeek_patch = manifest.join("patches/zeek/0001-fix-USE_SQLITE-genex.patch");
+        println!("cargo:rerun-if-changed={}", zeek_patch.display());
+        let check = Command::new("git")
+            .arg("-C")
+            .arg(manifest.join("vendor/zeek"))
+            .arg("apply")
+            .arg("--check")
+            .arg(&zeek_patch)
+            .status()
+            .expect("failed to run git apply --check");
+        if check.success() {
+            let applied = Command::new("git")
+                .arg("-C")
+                .arg(manifest.join("vendor/zeek"))
+                .arg("apply")
+                .arg(&zeek_patch)
+                .status()
+                .expect("failed to run git apply");
+            if !applied.success() {
+                panic!("applying {} failed", zeek_patch.display());
+            }
+        }
         let defs = manifest.join("tools/zeek-cmake.defs");
         println!("cargo:rerun-if-changed={}", defs.display());
         for line in std::fs::read_to_string(&defs)
@@ -101,12 +154,11 @@ fn main() {
             .status()
             .expect("failed to run cmake --install");
 
-        // Both zeek and broker statically embed sqlite (different versions, same
-        // symbols). Zeek's USE_SQLITE option cannot exclude its copy (upstream
-        // generator expression bug), so drop broker's sqlite3.c.o instead: its
-        // symbols resolve from the zeek copy (SQLite ABI is compatible across
-        // 3.x), and zeek's sqlite3.c.o is always pulled in by libzeek_lib.a.
-        // Pipeline A performs the same stripping before bundling.
+        // Both zeek and broker statically embed sqlite (different versions,
+        // same symbols; zeek's USE_SQLITE exclusion is a broken generator
+        // expression, see the top of this file). Drop both copies here and
+        // in libzeek_lib.a below: their references resolve from the shared
+        // sqlite3_cryptop amalgamation compiled at the top of main().
         let broker_archive = find_archive(&build_dir, "libbroker.a")
             .expect("libbroker.a was not built; check the cmake build log");
         let _ = Command::new("ar")
@@ -124,6 +176,22 @@ fn main() {
     // The static archive is named libzeek_lib.a (target name zeek_lib).
     let libzeek = find_archive(&build_dir, "libzeek_lib.a")
         .expect("libzeek_lib.a was not built; check the cmake build log");
+    // Defense for stale bundles: bundles built before the USE_SQLITE
+    // genex patch (patches/zeek) still carry zeek's dead sqlite3.c.o,
+    // and it is always pulled in — libzeek_lib.a is whole-archive'd —
+    // colliding with our amalgamation at link time. Patched source
+    // builds never produce the member, so this is a no-op there (ar d
+    // exits 0 for a missing member). Idempotent on an already-stripped
+    // bundle.
+    let status = Command::new("ar")
+        .arg("d")
+        .arg(&libzeek)
+        .arg("sqlite3.c.o")
+        .status()
+        .expect("failed to run ar on libzeek_lib.a");
+    if !status.success() {
+        panic!("ar d sqlite3.c.o on {} failed", libzeek.display());
+    }
     // The installed tree carries a symlink to the btest data set
     // (share/zeek/tests), which include_dir cannot embed; the embedded
     // tree is a symlink-free copy staged in OUT_DIR instead.

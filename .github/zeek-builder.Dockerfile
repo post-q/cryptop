@@ -6,8 +6,10 @@
 #
 # Cmake flags come verbatim from tools/zeek-cmake.defs — the same source
 # build.rs consumes — so the bundle cannot drift from a fallback source
-# build. Keep the procedure in sync with build.rs: configure, build, install,
-# then strip broker's sqlite3.c.o (duplicate SQLite symbols; zeek's copy
+# build. Keep the procedure in sync with build.rs: apply the USE_SQLITE
+# genex patch (configure-time exclusion of zeek's sqlite amalgamation;
+# broken upstream), configure, build, install, then strip broker's
+# sqlite3.c.o (duplicate SQLite symbols; the consumer's amalgamation
 # wins). Build context is the repository root (see .dockerignore).
 # ubuntu:24.04 is the leanest glibc base that carries the full toolchain via
 # apt; the install layer is cached between runs (cache-from/to: type=gha) and
@@ -15,9 +17,10 @@
 FROM ubuntu:24.04 AS build
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential cmake flex bison libfl-dev libpcap-dev libssl-dev \
-    zlib1g-dev libmaxminddb-dev python3 \
+    zlib1g-dev libmaxminddb-dev python3 patch \
     && rm -rf /var/lib/apt/lists/*
 COPY tools/zeek-cmake.defs /src/tools/zeek-cmake.defs
+COPY patches/zeek/0001-fix-USE_SQLITE-genex.patch /src/patches/zeek/0001-fix-USE_SQLITE-genex.patch
 COPY vendor/zeek/ /src/vendor/zeek/
 # No git in the build context: zeek's cmake runs the sanctioned tarball flow
 # (ci/collect-repo-info.py falls back to repo-info.json). The JSON is only
@@ -26,7 +29,8 @@ COPY vendor/zeek/ /src/vendor/zeek/
 WORKDIR /src
 RUN printf '{"name": "zeek", "version": "%s", "source": "repo-info.json", "commit": "", "describe": "", "dirty": false, "branch": "", "submodules": []}' \
       "$(tr -d '[:space:]' < vendor/zeek/VERSION)" > vendor/zeek/repo-info.json
-RUN cmake vendor/zeek -B build \
+RUN patch -d vendor/zeek -p1 -i /src/patches/zeek/0001-fix-USE_SQLITE-genex.patch \
+    && cmake vendor/zeek -B build \
       $(sed '/^[[:space:]]*#/d;/^[[:space:]]*$/d;s/^/-D/' tools/zeek-cmake.defs) \
       -DCMAKE_INSTALL_PREFIX=/opt/zeek-prebuilt/zeek-install \
     && cmake --build build -j"$(nproc)" \
