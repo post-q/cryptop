@@ -1,4 +1,12 @@
 # Changelog
+## 0.8.1 - 2026-12-14
+
+### Bug Fixes
+- Ship the SQLite amalgamation instead of requiring vendor/zeek
+
+### Other
+- Vendor the SQLite 3.51.x amalgamation in third_party/
+
 ## 0.8.0 - 2026-12-14
 
 ### Bug Fixes
@@ -24,6 +32,9 @@
 - Report-mode hooks in bench tooling
 - Five-actor compose demo rig with scaled TLS traffic
 - Show the bare interface name in the header
+
+### Miscellaneous Tasks
+- Release cryptotop version 0.8.0
 
 ## 0.7.17 - 2026-12-12
 
