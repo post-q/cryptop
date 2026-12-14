@@ -35,4 +35,8 @@ RUN apt-get update \
 # openssh-server needs its privilege-separation dir and host keys.
 RUN mkdir -p /run/sshd && ssh-keygen -A
 
+# Demo compose actors: parallel TLS traffic worker + rotating SNI names.
+COPY demo-worker.sh /usr/local/bin/demo-worker.sh
+COPY demo-names.txt /usr/share/demo/names.txt
+
 WORKDIR /out

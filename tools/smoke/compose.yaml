@@ -1,0 +1,84 @@
+# Demo rig: five actors, cryptop as the intermediary observer. Two
+# subnets; every actor holds a static route to the opposite subnet via
+# cryptop's container IP, so cont1→cont3 and cont2→cont4 packets are
+# routed through cryptop's netns and its -c eth0 sees each handshake in
+# full, both directions. The docker gateways (host bridges) stay out of
+# the path — inter-bridge forwarding through the host would hit docker's
+# isolation rules and need sudo.
+#
+# The server certs are generated on the host by demo.sh and mounted
+# read-only at /certs. Actor commands are single lines on purpose:
+# folded YAML scalars keep embedded newlines when continuation lines
+# are more indented, which has bitten this file once.
+#
+# Usage: tools/smoke/demo.sh   (sets $CRYPTOP_BIN/$ZEEK_INSTALL/$CERTS
+# for the mounts, brings the stack up, then attaches the TUI).
+name: cryptop-demo
+
+services:
+  cryptop:
+    image: cryptop-smoke:latest
+    container_name: cpt-observer
+    cap_add: [NET_ADMIN, NET_RAW]
+    sysctls: [net.ipv4.ip_forward=1]
+    command: sleep infinity
+    volumes:
+      - ${CRYPTOP_BIN}:/usr/local/bin/cryptop:ro
+      - ${ZEEK_INSTALL}:${ZEEK_INSTALL}:ro
+      # No report bind mount: --report writes inside the container, so
+      # every demo run starts from scratch (all-time domain counter at
+      # zero). Pull files out with docker cp if you need to inspect them.
+    networks:
+      clients:
+        ipv4_address: 172.28.0.5     # actors' via-target
+      servers:
+        ipv4_address: 172.28.1.5
+
+  # cont1 → cont3: 8 parallel workers at ~15 handshakes/s total, 72
+  # rotating SNI names, group mix default (X25519MLKEM768) / X25519 /
+  # X448 / P-256 across workers.
+  cont1:
+    image: cryptop-smoke:latest
+    cap_add: [NET_ADMIN]
+    command: sh -c 'ip route replace 172.28.1.0/24 via 172.28.0.5; exec demo-worker.sh web 8 172.28.1.20 4433'
+    networks: [clients]
+
+  # cont2 → cont4: legacy TLS 1.2 loop over the name list, plus one
+  # explorer worker opening a fresh synthetic SNI every 0.5 s so the
+  # Known domains (all time) counter keeps climbing for as long as the
+  # demo runs.
+  cont2:
+    image: cryptop-smoke:latest
+    cap_add: [NET_ADMIN]
+    command: sh -c 'ip route replace 172.28.1.0/24 via 172.28.0.5; demo-worker.sh legacy 1 172.28.1.21 4434 & demo-worker.sh explore 1 172.28.1.21 4434; wait'
+    networks: [clients]
+
+  # cont3: TLS 1.3 server for cont1.
+  cont3:
+    image: cryptop-smoke:latest
+    cap_add: [NET_ADMIN]
+    command: sh -c 'ip route replace 172.28.0.0/24 via 172.28.1.5; exec openssl s_server -accept 4433 -www -quiet -cert /certs/server-a.pem -key /certs/server-a.pem'
+    volumes: ["${CERTS}:/certs:ro"]
+    networks:
+      servers:
+        ipv4_address: 172.28.1.20
+
+  # cont4: TLS 1.2 server for cont2.
+  cont4:
+    image: cryptop-smoke:latest
+    cap_add: [NET_ADMIN]
+    command: sh -c 'ip route replace 172.28.0.0/24 via 172.28.1.5; exec openssl s_server -accept 4434 -www -quiet -tls1_2 -cert /certs/server-b.pem -key /certs/server-b.pem'
+    volumes: ["${CERTS}:/certs:ro"]
+    networks:
+      servers:
+        ipv4_address: 172.28.1.21
+
+networks:
+  clients:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+  servers:
+    ipam:
+      config:
+        - subnet: 172.28.1.0/24
