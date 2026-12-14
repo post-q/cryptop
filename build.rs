@@ -13,16 +13,20 @@ use std::process::Command;
 
 fn main() {
     // The report store's metadata sidecar (src/meta.rs) is a plain FFI
-    // client of SQLite. We compile the same amalgamation zeek vendors
-    // (vendor/zeek/src/3rdparty/sqlite3.c), unconditionally — `--report`
-    // works without the embedded-zeek feature — so exactly one SQLite
-    // lands in the binary. Zeek's own copy is excluded at configure
-    // time via patches/zeek (its USE_SQLITE generator expressions are
-    // broken upstream) and broker's copy is stripped in the source
-    // path; both resolve from ours. See the sqlite3.c.o strip below
-    // for the stale-bundle defense.
+    // client of SQLite. We compile our own amalgamation copy
+    // (third_party/sqlite3.c — the same 3.51.x sources zeek vendors),
+    // unconditionally — `--report` works without the embedded-zeek
+    // feature — so exactly one SQLite lands in the binary. The copy is
+    // tracked directly because the vendor/zeek submodule must not be a
+    // build dependency: cargo publish cannot ship submodule content,
+    // and every non-embedded build (CI tarballs, `cargo install`)
+    // would otherwise need the full zeek tree. Zeek's own copy is
+    // excluded at configure time via patches/zeek (its USE_SQLITE
+    // generator expressions are broken upstream) and broker's copy is
+    // stripped in the source path; both resolve from ours. See the
+    // sqlite3.c.o strip below for the stale-bundle defense.
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let sqlite_src = manifest.join("vendor/zeek/src/3rdparty/sqlite3.c");
+    let sqlite_src = manifest.join("third_party/sqlite3.c");
     println!("cargo:rerun-if-changed={}", sqlite_src.display());
     if !sqlite_src.is_file() {
         panic!(
