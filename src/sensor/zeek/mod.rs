@@ -132,7 +132,7 @@ impl crate::app::SensorSource for Sensor {
     }
 
     fn display(&self) -> String {
-        format!("zeek:{}", self.interface)
+        self.interface.to_string()
     }
 }
 
