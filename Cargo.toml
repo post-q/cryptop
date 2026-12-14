@@ -4,7 +4,7 @@ version = "0.7.17"
 edition = "2024"
 rust-version = "1.85"
 license = "EUPL-1.2"
-description = "Cryptop is a top/htop/btop-inspired TUI for passive network cryptographic observability."
+description = "An htop-like TUI for cryptographic observability at scale."
 repository = "https://github.com/post-q/cryptop"
 # The vendored Zeek tree is build-time only; the published package never
 # carries it.
