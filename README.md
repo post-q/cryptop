@@ -1,6 +1,6 @@
 # cryptop
 
-Passive monitoring of cryptographic usage in network traffic.
+Real-time cryptographic monitoring and reporting at scale.
 
 ## A TOP/HTOP/BTOP like TUI, but focusing on observable cryptography
 
