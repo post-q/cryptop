@@ -1,4 +1,30 @@
 # Changelog
+## 0.8.0 - 2026-12-14
+
+### Bug Fixes
+- One shared sqlite amalgamation; exclude zeek's copy at configure
+- Flush pending first sights at exit
+- Check out vendor/zeek submodule for the clippy job
+- Make embedded zeek stop wake the poll via eventfd
+- Deliver complete bidirectional handshakes in bench rig
+
+### Documentation
+- Add license section
+- Run modes and audit state for the end user
+- Update README.md
+- Change desc
+- Update README.md
+- Change desc
+- Rewrite README around modes, performance and getting started
+
+### Features
+- Docker throughput bench for the embedded-Zeek path
+- Pq audit persistence as parquet chunks with sqlite meta
+- Sqlite metadata sidecar schema migration
+- Report-mode hooks in bench tooling
+- Five-actor compose demo rig with scaled TLS traffic
+- Show the bare interface name in the header
+
 ## 0.7.17 - 2026-12-12
 
 ### Bug Fixes
