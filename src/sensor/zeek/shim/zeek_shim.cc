@@ -36,6 +36,9 @@
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/eventfd.h>
+#endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #else
@@ -102,6 +105,12 @@ struct Globals {
     RecordQueue queue;
     std::atomic<int32_t> status{STARTING};
     std::atomic<bool> stop{false};
+    // Eventfd that makes the kevent loop wake on stop, linux only. The
+    // flag alone is not enough: the control source is only processed
+    // when the iosource poll TIMES OUT QUIETLY, and on a busy interface
+    // the packet fd keeps waking it first — stop() then never runs and
+    // the join in cryptop_zeek_stop hangs forever.
+    std::atomic<int> stop_efd{-1};
     std::mutex error_mutex;
     std::string error;
     std::optional<std::thread> thread;
@@ -117,15 +126,34 @@ Globals& globals() {
     return g;
 }
 
-// Bounded control source: sees stop requests from the zeek thread.
+// Bounded control source: sees stop requests from the zeek thread,
+// either via its eventfd (data-ready in the poll, instant) or via the
+// 0.1 s timeout (quiet interface fallback).
 class ControlSource : public zeek::iosource::IOSource {
 public:
-    ControlSource() : zeek::iosource::IOSource(false) {}
+    ControlSource() : zeek::iosource::IOSource(true) {}
 
     const char* Tag() override { return "CryptopControlSource"; }
 
     double GetNextTimeout() override { return 0.1; }
-    void Process() override {
+    void Process() override { check_stop(); }
+    void ProcessFd(int fd, int flags) override {
+#ifdef __linux__
+        // Drain the eventfd so the next stop() can write to it again.
+        uint64_t n = 0;
+        ssize_t r;
+        do {
+            r = ::read(globals().stop_efd.load(std::memory_order_relaxed), &n, sizeof n);
+        } while (r == (ssize_t) sizeof n);
+#else
+        (void) fd;
+        (void) flags;
+#endif
+        check_stop();
+    }
+
+private:
+    void check_stop() {
         if (globals().stop.load(std::memory_order_relaxed))
             zeek::iosource_mgr->Terminate();
     }
@@ -368,6 +396,16 @@ public:
         // Runs on the zeek thread during setup(); safe to touch globals here.
         static ControlSource* control = new ControlSource();
         zeek::iosource_mgr->Register(control, true /* dont_count */, false /* not managed */);
+#ifdef __linux__
+        // A real fd in the kevent set: stop() writes to it and the poll
+        // wakes immediately, whatever the packet traffic is doing.
+        int efd = ::eventfd(0, EFD_NONBLOCK);
+        if (efd >= 0) {
+            globals().stop_efd.store(efd, std::memory_order_relaxed);
+            if (! zeek::iosource_mgr->RegisterFd(efd, control, zeek::iosource::IOSource::READ))
+                zeek::reporter->InternalWarning("cryptop: control eventfd registration failed");
+        }
+#endif
         EnableHook(zeek::plugin::HOOK_LOG_WRITE);
     }
 
@@ -499,10 +537,28 @@ int32_t cryptop_zeek_drain(uint8_t* buf, int32_t cap) {
 
 void cryptop_zeek_stop(void) {
     cryptop::globals().stop.store(true, std::memory_order_relaxed);
+#ifdef __linux__
+    // Wake the kevent loop even while packet data keeps arriving.
+    int efd = cryptop::globals().stop_efd.load(std::memory_order_relaxed);
+    if (efd >= 0) {
+        uint64_t one = 1;
+        ssize_t r;
+        do {
+            r = ::write(efd, &one, sizeof one);
+        } while (r == -1 && errno == EINTR);
+    }
+#endif
     if (cryptop::globals().thread.has_value()) {
         cryptop::globals().thread->join();
         cryptop::globals().thread.reset();
     }
+#ifdef __linux__
+    efd = cryptop::globals().stop_efd.load(std::memory_order_relaxed);
+    if (efd >= 0) {
+        ::close(efd);
+        cryptop::globals().stop_efd.store(-1, std::memory_order_relaxed);
+    }
+#endif
 }
 
 int32_t cryptop_zeek_status(void) {
