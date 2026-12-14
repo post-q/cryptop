@@ -22,6 +22,7 @@ RUN apt-get update \
       tcpreplay \
       tcpdump \
       iproute2 \
+      ethtool \
       libmaxminddb0 \
       libdbus-1-3 \
       libibverbs1 \

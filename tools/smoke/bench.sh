@@ -9,8 +9,9 @@
 #            eth0 through the production af_packet path; CRYPTOPI_STATS
 #            lines go to stats.txt.
 #   cpt-gen: one burst of real handshakes (record phase, when the WORK dir
-#            has no pcap yet), then a timed tcpreplay at BENCH_PPS with
-#            --unique-ip (every loop's flows are new to Zeek).
+#            has no pcap yet), then a timed tcpreplay-edit at BENCH_PPS
+#            that maps the recorded flows onto a dead IP so replayed
+#            sessions never touch the live servers.
 # Summary: records/s avg + peak and the dropped count from stats.txt.
 #
 # Requires: docker, and a binary built with
@@ -38,16 +39,19 @@ for s in bench-srv.sh bench-gen.sh bench-replay.sh bench-cryptop.sh; do
   cp "tools/smoke/$s" "$WORK/$s"
 done
 trap 'docker rm -f cpt-srv cpt-cpt cpt-gen 2>/dev/null; docker network rm cpt-bench 2>/dev/null; echo work: $WORK' EXIT
-docker network create cpt-bench >/dev/null
+# Pinned subnet: bench-replay.sh's tcpreplay-edit srcipmap/dstipmap rules
+# map the recorded server IP (172.21.0.2) onto a dead IP during replay;
+# the rules only match if the bridge actually hands out this subnet.
+docker network create --subnet=172.21.0.0/16 cpt-bench >/dev/null
 
 # Server container: hosts the servers, records bench.pcap once, then naps.
-docker run -d --name cpt-srv --net cpt-bench \
+docker run -d --cap-add NET_ADMIN --name cpt-srv --net cpt-bench \
   -v "$WORK:/out" cryptop-smoke:latest /out/bench-srv.sh >/dev/null
 
 # Record phase: burst real handshakes, then let the server finish the pcap.
 if [ ! -s "$WORK/bench.pcap" ]; then
   echo "record phase: generating handshakes …"
-  docker run --rm --net cpt-bench -v "$WORK:/out" \
+  docker run --rm --cap-add NET_ADMIN --net cpt-bench -v "$WORK:/out" \
     cryptop-smoke:latest /out/bench-gen.sh >/dev/null
   docker exec cpt-srv touch /out/record-done
   i=0

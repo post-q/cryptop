@@ -58,8 +58,12 @@ Shape (three containers on a throwaway bridge):
   `CRYPTOPI_STATS=1` writes one `stats up=… records=… dropped=…` line per
   5 s tick to stderr → `stats.txt`.
 - `cpt-gen` — bursts real handshakes during the record phase, then
-  replays the pcap at `pps` with `--unique-ip` so every loop iteration's
-  flows are new to Zeek.
+  replays the pcap at `pps`. Replay maps both sides of every recorded
+  flow onto a dead IP (tcpreplay-edit `--srcipmap/--dstipmap`, bridge
+  pinned to 172.21.0.0/16) so replayed sessions never touch the live
+  servers and zeek sees complete bidirectional handshakes.
+  `BENCH_REPLAY=tcpreplay` runs a cached, non-editing replay instead —
+  an emission-rate probe, not a quality measurement.
 
 The bench binary must be built with `--features stats` (implies
 embedded-zeek):
@@ -81,13 +85,18 @@ Debug-build-only artifacts are cleaned up on exit; the work dir
 
 ### Interpreting the numbers
 
-- Scaling is linear in `pps` until zeek's single-threaded analysis
-  saturates (~2300 ssl rec/s on the reference machine); cryptop itself
-  tracked zeek's full production rate at every measured load — debug and
-  release builds produce identical counts at the same load.
+- The pipeline saturates at zeek's single-threaded analysis rate:
+  ~730 rec/s sustained (peak ~970) on the reference machine at 20k pps,
+  2 drops in a 60 s run. The rig keeps offering ~1000 conn/s (full
+  TLS 1.3/1.2 + SSH handshakes at 20k pps); zeek absorbs ~75%.
+- The feed is quality-checked: every recorded SSH session contains both
+  sides (sshd runs with `PerSourcePenalties=no` — its default refusal
+  of connections after auth failures would otherwise leave most
+  sessions one-sided in the pcap), so replayed SSH records classify
+  with their key exchange and the report's `other` bucket stays empty.
 - `dropped` counts shim-queue overflows. Constant small values at very
-  high load (200k pps: ~0.15%) are burst artifacts; anything growing
-  per tick means cryptop is not draining fast enough.
+  high load are burst artifacts; anything growing per tick means
+  cryptop is not draining fast enough.
 
 ## Troubleshooting
 

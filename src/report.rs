@@ -25,9 +25,23 @@ use crate::record::{self, Observation};
 
 /// Flush a chunk when this many domains have been touched since the
 /// last chunk.
-const MAX_DIRTY: usize = 100_000;
+fn max_dirty() -> usize {
+    // Bench override: CRYPTOPI_MAX_DIRTY lets a benchmark exercise the
+    // chunk writer under load instead of only at the exit flush.
+    std::env::var("CRYPTOPI_MAX_DIRTY")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(100_000)
+}
 /// …or this many seconds after the previous chunk, whichever first.
-const FLUSH_SECS: u64 = 300;
+fn flush_secs() -> u64 {
+    // Bench override: CRYPTOPI_FLUSH_SECS shrinks the periodic flush so
+    // parquet writes happen while capture is saturated.
+    std::env::var("CRYPTOPI_FLUSH_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(300)
+}
 /// Replay at most this many newest chunks at startup.
 const REPLAY_MAX_CHUNKS: usize = 10_000;
 
@@ -432,7 +446,7 @@ impl Report {
 
     /// Seconds until the next timed flush; 0 when due.
     pub fn next_flush_secs(&self) -> u64 {
-        FLUSH_SECS.saturating_sub(self.last_flush.elapsed().as_secs())
+        flush_secs().saturating_sub(self.last_flush.elapsed().as_secs())
     }
 
     /// Wall-clock epoch of the next timed flush.
@@ -547,7 +561,7 @@ impl Report {
             return None;
         }
         let due =
-            self.dirty.len() >= MAX_DIRTY || self.last_flush.elapsed().as_secs() >= FLUSH_SECS;
+            self.dirty.len() >= max_dirty() || self.last_flush.elapsed().as_secs() >= flush_secs();
         if due { self.flush_chunk() } else { None }
     }
 
