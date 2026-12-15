@@ -4,6 +4,9 @@
 ### Bug Fixes
 - Tolerate absent sqlite3.c.o in BSD ar strip
 
+### Miscellaneous Tasks
+- Release cryptotop version 0.8.2
+
 ## 0.8.1 - 2026-12-14
 
 ### Bug Fixes
