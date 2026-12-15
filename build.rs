@@ -165,12 +165,7 @@ fn main() {
         // sqlite3_cryptop amalgamation compiled at the top of main().
         let broker_archive = find_archive(&build_dir, "libbroker.a")
             .expect("libbroker.a was not built; check the cmake build log");
-        let _ = Command::new("ar")
-            .arg("d")
-            .arg(&broker_archive)
-            .arg("sqlite3.c.o")
-            .status()
-            .expect("failed to run ar on libbroker.a");
+        strip_sqlite(&broker_archive);
         if !status.success() {
             panic!("cmake --install failed");
         }
@@ -184,18 +179,9 @@ fn main() {
     // genex patch (patches/zeek) still carry zeek's dead sqlite3.c.o,
     // and it is always pulled in — libzeek_lib.a is whole-archive'd —
     // colliding with our amalgamation at link time. Patched source
-    // builds never produce the member, so this is a no-op there (ar d
-    // exits 0 for a missing member). Idempotent on an already-stripped
-    // bundle.
-    let status = Command::new("ar")
-        .arg("d")
-        .arg(&libzeek)
-        .arg("sqlite3.c.o")
-        .status()
-        .expect("failed to run ar on libzeek_lib.a");
-    if !status.success() {
-        panic!("ar d sqlite3.c.o on {} failed", libzeek.display());
-    }
+    // builds never produce the member, so this is a no-op there.
+    // Idempotent on an already-stripped bundle.
+    strip_sqlite(&libzeek);
     // The installed tree carries a symlink to the btest data set
     // (share/zeek/tests), which include_dir cannot embed; the embedded
     // tree is a symlink-free copy staged in OUT_DIR instead.
@@ -320,6 +306,37 @@ fn which(exe: &str) -> Option<PathBuf> {
     env::split_paths(&env::var_os("PATH").unwrap_or_default())
         .map(|dir| dir.join(exe))
         .find(|p| p.is_file())
+}
+
+/// Delete `sqlite3.c.o` from an archive if present. GNU `ar d` exits 0
+/// for a missing member, BSD `ar` (macOS) errors, so list the members
+/// first and only delete when they exist. A real `ar` failure is fatal:
+/// a surviving zeek/broker sqlite copy collides with our amalgamation.
+fn strip_sqlite(archive: &Path) {
+    let members = Command::new("ar")
+        .arg("t")
+        .arg(archive)
+        .output()
+        .unwrap_or_else(|_| panic!("failed to run ar on {}", archive.display()));
+    if !members.status.success() {
+        panic!("ar t on {} failed", archive.display());
+    }
+    let present = members
+        .stdout
+        .split(|b| *b == b'\n')
+        .any(|l| l == b"sqlite3.c.o");
+    if !present {
+        return;
+    }
+    let status = Command::new("ar")
+        .arg("d")
+        .arg(archive)
+        .arg("sqlite3.c.o")
+        .status()
+        .expect("failed to run ar");
+    if !status.success() {
+        panic!("ar d sqlite3.c.o on {} failed", archive.display());
+    }
 }
 
 fn find_archive(root: &Path, name: &str) -> Option<PathBuf> {
