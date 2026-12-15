@@ -1,8 +1,16 @@
 # Changelog
+## 0.8.2 - 2026-12-15
+
+### Bug Fixes
+- Tolerate absent sqlite3.c.o in BSD ar strip
+
 ## 0.8.1 - 2026-12-14
 
 ### Bug Fixes
 - Ship the SQLite amalgamation instead of requiring vendor/zeek
+
+### Miscellaneous Tasks
+- Release cryptotop version 0.8.1
 
 ### Other
 - Vendor the SQLite 3.51.x amalgamation in third_party/
